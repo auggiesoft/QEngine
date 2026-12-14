@@ -52,6 +52,7 @@ class Metrics:
         self.ended = collections.deque()  # (t, frozen job view) of requests finished in the last 10 s
         self.engine = {}
         self.gpus = []
+        self.telem = None
         self.step_ms = collections.deque(maxlen=200)
         self._energy = {}
         self._busy_since = None
@@ -313,7 +314,10 @@ class Metrics:
     # ------------------------------------------------------------ HTTP (separate port)
     def serve(self, host, port):
         me = self
-        page = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html")
+        here = os.path.dirname(os.path.abspath(__file__))
+        page = os.path.join(here, "dashboard.html")
+        viz_page = os.path.join(here, "visualizer.html")
+        viz3d_page = os.path.join(here, "visualizer3d.html")
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -329,16 +333,105 @@ class Metrics:
                 self.wfile.write(b)
 
             def do_POST(self):
-                if self.path.split("?")[0] == "/api/reset":
+                p = self.path.split("?")[0]
+                if p == "/api/reset":
                     me.reset_session()
+                    self._send(200, json.dumps({"ok": True}), "application/json")
+                elif p == "/api/telem/mode":
+                    if me.telem is None:
+                        self._send(503, json.dumps({"ok": False, "error": "telemetry unavailable"}), "application/json")
+                        return
+                    n = int(self.headers.get("Content-Length", "0") or 0)
+                    raw = self.rfile.read(n) if n > 0 else b"{}"
+                    try:
+                        body = json.loads(raw.decode("utf-8", "replace"))
+                        res = me.telem.set_mode(body.get("mode", 0))
+                        self._send(200, json.dumps(res), "application/json")
+                    except Exception as ex:
+                        self._send(400, json.dumps({"ok": False, "error": str(ex)}), "application/json")
+                elif p == "/api/telem/reset":
+                    if me.telem is not None:
+                        me.telem.reset()
                     self._send(200, json.dumps({"ok": True}), "application/json")
                 else:
                     self._send(404, "not found", "text/plain")
 
             def do_GET(self):
-                p = self.path.split("?")[0]
+                parts = self.path.split("?", 1)
+                p = parts[0]
+                qs = parts[1] if len(parts) > 1 else ""
+                qparams = {}
+                for kv in qs.split("&"):
+                    if "=" in kv:
+                        k, v = kv.split("=", 1)
+                        qparams[k] = v
                 if p in ("/", "/dashboard"):
                     self._send(200, open(page, "rb").read(), "text/html; charset=utf-8")
+                elif p in ("/viz", "/experts"):
+                    if os.path.exists(viz_page):
+                        self._send(200, open(viz_page, "rb").read(), "text/html; charset=utf-8")
+                    else:
+                        self._send(404, "visualizer.html not found", "text/plain")
+                elif p in ("/viz3d", "/3d"):
+                    if os.path.exists(viz3d_page):
+                        self._send(200, open(viz3d_page, "rb").read(), "text/html; charset=utf-8")
+                    else:
+                        self._send(404, "visualizer3d.html not found", "text/plain")
+                elif p == "/api/telem/cloud3d":
+                    d = me.telem.cloud3d() if me.telem is not None else {"available": False, "mode": 0}
+                    self._send(200, json.dumps(d), "application/json")
+                elif p == "/api/telem/stream3d":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    if me.telem is not None:
+                        me.telem.active_streams += 1
+                    try:
+                        while True:
+                            data = me.telem.cloud3d() if me.telem is not None else {"available": False, "mode": 0}
+                            self.wfile.write(f"data: {json.dumps(data)}\n\n".encode())
+                            self.wfile.flush()
+                            time.sleep(0.10)  # 10 Hz live 3D manifold updates
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        return
+                    finally:
+                        if me.telem is not None:
+                            me.telem.active_streams = max(0, me.telem.active_streams - 1)
+                elif p == "/api/telem/info":
+                    d = me.telem.info() if me.telem is not None else {"available": False, "mode": 0}
+                    self._send(200, json.dumps(d), "application/json")
+                elif p == "/api/telem/frame":
+                    if me.telem is None:
+                        self._send(200, json.dumps({"available": False, "mode": 0}), "application/json")
+                        return
+                    view = qparams.get("view", "heat")
+                    self._send(200, json.dumps(me.telem.frame(view=view, include_residency=True)), "application/json")
+                elif p == "/api/telem/stream":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    view = qparams.get("view", "heat")
+                    tick = 0
+                    if me.telem is not None:
+                        me.telem.active_streams += 1
+                    try:
+                        while True:
+                            if me.telem is not None:
+                                inc_res = (tick % 20 == 0)
+                                data = me.telem.frame(view=view, include_residency=inc_res)
+                            else:
+                                data = {"available": False, "mode": 0}
+                            self.wfile.write(f"data: {json.dumps(data)}\n\n".encode())
+                            self.wfile.flush()
+                            tick += 1
+                            time.sleep(0.05)  # 20 Hz smooth live stream
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        return
+                    finally:
+                        if me.telem is not None:
+                            me.telem.active_streams = max(0, me.telem.active_streams - 1)
                 elif p == "/api/stats":
                     self._send(200, json.dumps(me.snapshot()), "application/json")
                 elif p == "/metrics":

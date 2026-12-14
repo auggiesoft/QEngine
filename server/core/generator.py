@@ -352,6 +352,19 @@ class Generator:
             assert not clash, f"/api/stats keys shadow metrics keys: {sorted(clash)}"
             return dict(base, **extra)
         self.metrics.snapshot = wrapped
+        self.telem = None
+        try:
+            from telem_collector import TelemetryCollector
+            def _set_tmode(m):
+                out = [0]
+                self.run_on_engine(lambda: out.__setitem__(0, self.engine.telem_set(m)))
+                return out[0]
+            self.telem = TelemetryCollector(self.engine, mode_setter=_set_tmode, metrics=self.metrics)
+            self.metrics.telem = self.telem
+            if self.telem.available:
+                print(f"telemetry: live neural observatory ready on :{args.metrics_port}/viz (mode={self.telem.info()['mode']})", flush=True)
+        except Exception as ex:
+            print(f"telemetry: disabled ({ex})", flush=True)
         if args.metrics_port:
             self.metrics.serve(args.metrics_host, args.metrics_port)
         if env_str("QE_WARMUP", "1") != "0":  # pre-build decode graphs (no first-use stalls)
