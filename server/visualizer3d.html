@@ -1,0 +1,1384 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>QWEN4-35B-A3B // 3D Expert Manifold</title>
+<style>
+  :root {
+    --bg: #03050a;
+    --panel: rgba(9, 13, 22, 0.84);
+    --border: rgba(148, 178, 224, 0.15);
+    --border-hi: rgba(148, 178, 224, 0.34);
+    --text: #eaf0fa;
+    --muted: #8698b5;
+    --dim: #4c5d78;
+    --cyan: #22d3ee;
+    --amber: #f59e0b;
+    --magenta: #f43f5e;
+    --emerald: #10b981;
+    --violet: #a855f7;
+    --mono: "JetBrains Mono", "SF Mono", "Fira Code", ui-monospace, Menlo, Consolas, monospace;
+    --sans: "Inter", "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%; width: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: var(--sans); font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  body {
+    background-image:
+      radial-gradient(ellipse 65% 55% at 50% 45%, rgba(34, 211, 238, 0.065), transparent 68%),
+      radial-gradient(ellipse 55% 45% at 80% 85%, rgba(168, 85, 247, 0.06), transparent 65%),
+      radial-gradient(ellipse 50% 40% at 15% 20%, rgba(245, 158, 11, 0.045), transparent 60%);
+    display: flex; flex-direction: column;
+  }
+
+  /* ---- Top Bar ---- */
+  .topbar {
+    height: 52px; flex: 0 0 52px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 0 16px;
+    background: rgba(6, 9, 16, 0.92);
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(14px);
+    z-index: 30;
+  }
+  .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .beacon {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--violet); box-shadow: 0 0 12px var(--violet); flex-shrink: 0;
+  }
+  .beacon.think { background: var(--amber); box-shadow: 0 0 14px var(--amber); animation: pulse 1.1s infinite; }
+  .beacon.answer { background: var(--cyan); box-shadow: 0 0 14px var(--cyan); animation: pulse 0.85s infinite; }
+  @keyframes pulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.32); opacity: 0.7; } }
+
+  .title { font-family: var(--mono); font-size: 12.5px; font-weight: 700; letter-spacing: 0.09em; white-space: nowrap; }
+  .title span { color: #c084fc; font-weight: 600; }
+
+  .link-nav {
+    color: var(--muted); text-decoration: none;
+    font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.05em;
+    border: 1px solid var(--border); padding: 4px 8px; border-radius: 5px;
+    transition: all 0.14s; white-space: nowrap;
+  }
+  .link-nav:hover { color: var(--text); border-color: var(--border-hi); }
+  .link-nav.hi { color: #67e8f9; border-color: rgba(34,211,238,0.42); background: rgba(34,211,238,0.10); }
+
+  .controls { display: flex; align-items: center; gap: 7px; flex-wrap: nowrap; }
+  .vsep { width: 1px; height: 20px; background: rgba(148,178,224,0.16); margin: 0 2px; }
+  .seg {
+    display: inline-flex; background: rgba(255,255,255,0.028);
+    border: 1px solid var(--border); border-radius: 6px; padding: 2px; gap: 2px;
+  }
+  .seg button, .btn {
+    appearance: none; border: 1px solid transparent; background: transparent;
+    color: var(--muted); font-family: var(--mono); font-size: 10px; font-weight: 700;
+    letter-spacing: 0.05em; padding: 4px 8px; border-radius: 4px; cursor: pointer;
+    transition: all 0.14s ease; white-space: nowrap;
+  }
+  .seg button:hover, .btn:hover { color: var(--text); background: rgba(255,255,255,0.06); }
+  .seg button.active {
+    background: rgba(168, 85, 247, 0.22); color: #f3e8ff;
+    border-color: rgba(168, 85, 247, 0.50); box-shadow: 0 0 10px rgba(168,85,247,0.16);
+  }
+  .seg button.active.fast-mode { background: rgba(16,185,129,0.20); color: #a7f3d0; border-color: rgba(16,185,129,0.5); }
+  .seg button.active.full-mode { background: rgba(245,158,11,0.20); color: #fef08a; border-color: rgba(245,158,11,0.5); }
+  .seg button.active.off-mode { background: rgba(244,63,94,0.20); color: #fecdd3; border-color: rgba(244,63,94,0.5); }
+  .btn { border: 1px solid var(--border); background: rgba(255,255,255,0.025); }
+  .btn.active { color: #a5f3fc; border-color: rgba(34,211,238,0.45); background: rgba(34,211,238,0.13); }
+  .btn.sim-on { color: #fef08a; border-color: rgba(245,158,11,0.55); background: rgba(245,158,11,0.16); }
+
+  .readouts { display: flex; align-items: center; gap: 14px; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .ro { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
+  .ro .k { font-size: 8.5px; letter-spacing: 0.1em; color: var(--dim); text-transform: uppercase; }
+  .ro .v { font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap; }
+  .ro .v.hi { color: var(--cyan); }
+  .ro .v.am { color: var(--amber); }
+
+  /* ---- Full-Viewport 3D Stage ---- */
+  .viewport {
+    flex: 1 1 auto; min-height: 0; position: relative; overflow: hidden;
+    cursor: grab;
+  }
+  .viewport.dragging { cursor: grabbing; }
+  .viewport canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+  }
+  #hudCanvas { pointer-events: none; }
+
+  /* ---- Floating Glass HUD Cards ---- */
+  .hud-card {
+    position: absolute; z-index: 20;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    backdrop-filter: blur(14px);
+    box-shadow: 0 14px 40px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.04);
+    font-family: var(--mono);
+  }
+
+  /* Top-Left Axis Legend Card */
+  .axis-card {
+    top: 14px; left: 14px; padding: 10px 13px; width: 286px;
+  }
+  .hc-title {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: #c8d6eb;
+    text-transform: uppercase; display: flex; align-items: center; justify-content: space-between;
+    padding-bottom: 7px; margin-bottom: 7px; border-bottom: 1px solid rgba(148,178,224,0.12);
+  }
+  .ax-row { display: flex; align-items: center; gap: 8px; font-size: 10.5px; line-height: 1.65; color: var(--muted); }
+  .ax-tag {
+    width: 18px; height: 18px; border-radius: 4px; display: inline-flex;
+    align-items: center; justify-content: center; font-weight: 800; font-size: 10px; flex-shrink: 0;
+  }
+  .ax-x { background: rgba(34,211,238,0.16); color: #67e8f9; border: 1px solid rgba(34,211,238,0.4); }
+  .ax-y { background: rgba(245,158,11,0.16); color: #fde68a; border: 1px solid rgba(245,158,11,0.4); }
+  .ax-z { background: rgba(168,85,247,0.16); color: #e9d5ff; border: 1px solid rgba(168,85,247,0.4); }
+
+  .legend-grad {
+    margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(148,178,224,0.11);
+  }
+  .lg-bar {
+    height: 7px; border-radius: 4px; margin: 4px 0;
+    background: linear-gradient(90deg, #06b6d4, #64748b, #f59e0b, #fef08a);
+    border: 1px solid rgba(255,255,255,0.12);
+  }
+  .lg-labels { display: flex; justify-content: space-between; font-size: 9.5px; color: var(--muted); }
+
+  /* Top-Right Stats + Microscope Card */
+  .stats-card {
+    top: 14px; right: 14px; padding: 10px 13px; width: 312px;
+  }
+  .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 9px; }
+  .st-box {
+    background: rgba(255,255,255,0.028); border: 1px solid rgba(148,178,224,0.10);
+    border-radius: 6px; padding: 6px 7px;
+  }
+  .st-box .k { font-size: 8.5px; color: var(--dim); letter-spacing: 0.08em; text-transform: uppercase; }
+  .st-box .v { font-size: 13.5px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+  .micro {
+    padding-top: 8px; border-top: 1px solid rgba(148,178,224,0.12);
+  }
+  .micro-hdr {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 6px; font-size: 11px; font-weight: 700; color: #fff;
+  }
+  .micro-row {
+    display: flex; justify-content: space-between; font-size: 10.5px; line-height: 1.58; color: var(--muted);
+  }
+  .micro-row b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* Bottom-Left Camera & Filters Dock */
+  .cam-dock {
+    bottom: 14px; left: 14px; padding: 9px 12px;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .slider-grp {
+    display: flex; align-items: center; gap: 7px; font-size: 10px; color: var(--muted);
+  }
+  .slider-grp input[type="range"] {
+    width: 86px; accent-color: var(--cyan); cursor: pointer;
+  }
+  .hint-txt {
+    bottom: 14px; right: 14px; padding: 7px 11px; font-size: 10px; color: var(--muted);
+  }
+  .hint-txt b { color: #cbd5e1; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div id="beacon" class="beacon"></div>
+    <div class="title">QWEN4-35B-A3B <span>// 3D EXPERT MANIFOLD</span></div>
+    <a class="link-nav hi" href="/viz" title="Switch to 2D 40×256 Matrix & Depth Observatory">2D OBSERVATORY</a>
+    <a class="link-nav" href="/" title="QEngine Server Dashboard">SERVER</a>
+  </div>
+
+  <div class="controls">
+    <div class="seg" title="GPU Telemetry Mode">
+      <button id="m0" onclick="setMode(0)">OFF 0%</button>
+      <button id="m1" onclick="setMode(1)">FAST −0.4%</button>
+      <button id="m2" onclick="setMode(2)">FULL −1.8%</button>
+    </div>
+
+    <div class="vsep"></div>
+
+    <div class="seg" title="X-Axis Scale (% of Passes Used)">
+      <button id="xs-log" class="active" onclick="setXScale('log')">X: LOG %</button>
+      <button id="xs-lin" onclick="setXScale('lin')">X: LINEAR %</button>
+    </div>
+
+    <div class="seg" title="3D Orb Color Encoding">
+      <button id="cm-phase" class="active" onclick="setColorMode('phase')">COLOR: PHASE</button>
+      <button id="cm-depth" onclick="setColorMode('depth')">DEPTH</button>
+      <button id="cm-res" onclick="setColorMode('res')">RESIDENCY</button>
+    </div>
+
+    <div class="vsep"></div>
+
+    <button id="btnPlanes" class="btn active" onclick="togglePlanes()" title="Show 1:1 Equator & Full-Attention Depth Planes">PLANES</button>
+    <button id="btnPath" class="btn active" onclick="togglePath()" title="Show Live 3D Top-1 Synaptic Routing Path">PATH</button>
+    <button id="btnOrbit" class="btn" onclick="toggleOrbit()" title="Gentle Auto-Orbit Turntable">ORBIT</button>
+    <button id="btnSim" class="btn" onclick="toggleSim()" title="Synthetic Qwen4-35B 3D Demo Cloud">SIM</button>
+  </div>
+
+  <div class="readouts">
+    <div class="ro"><span class="k">Renderer</span><span id="roRenderer" class="v hi">WebGL2</span></div>
+    <div class="ro"><span class="k">Decode</span><span id="roTps" class="v hi">0.0 t/s</span></div>
+    <div class="ro"><span class="k">GPU Step</span><span id="roStep" class="v">0.00 ms</span></div>
+    <div class="ro"><span class="k">Active</span><span id="roAct" class="v am">0 / 10.2k</span></div>
+  </div>
+</header>
+
+<div id="viewport" class="viewport">
+  <canvas id="glCanvas"></canvas>
+  <canvas id="hudCanvas"></canvas>
+
+  <!-- Axis Legend HUD -->
+  <div class="hud-card axis-card">
+    <div class="hc-title">
+      <span>3D MANIFOLD AXES</span>
+      <span id="phaseBadge" style="color:var(--emerald)">LIVE</span>
+    </div>
+    <div class="ax-row"><span class="ax-tag ax-x">X</span><span>% of Passes Used <b id="axXMax" style="color:#67e8f9">(0–100%)</b></span></div>
+    <div class="ax-row"><span class="ax-tag ax-y">Y</span><span>Think : Output Ratio <b style="color:#fde68a">(OUT ↔ THINK)</b></span></div>
+    <div class="ax-row"><span class="ax-tag ax-z">Z</span><span>Layer Depth <b style="color:#e9d5ff">(L00 → L39)</b></span></div>
+    <div class="legend-grad">
+      <div id="lgTitle" style="font-size:9px;color:var(--dim);letter-spacing:0.08em">PHASE SPECIALIZATION (RATE-NORMALIZED)</div>
+      <div id="lgBar" class="lg-bar"></div>
+      <div id="lgLabels" class="lg-labels">
+        <span style="color:#67e8f9">100% OUT</span>
+        <span>1:1 BALANCED</span>
+        <span style="color:#fde68a">100% THINK</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Stats & Hover/Pinned Expert Microscope -->
+  <div class="hud-card stats-card">
+    <div class="hc-title">
+      <span>MANIFOLD DISTRIBUTION</span>
+      <span id="stepCount" style="color:var(--dim)">0 STEPS</span>
+    </div>
+    <div class="stat-grid">
+      <div class="st-box"><div class="k">Think Spec</div><div id="stThink" class="v" style="color:#fbbf24">0</div></div>
+      <div class="st-box"><div class="k">Balanced</div><div id="stBal" class="v" style="color:#cbd5e1">0</div></div>
+      <div class="st-box"><div class="k">Output Spec</div><div id="stOut" class="v" style="color:#22d3ee">0</div></div>
+    </div>
+    <div class="micro" id="microBox">
+      <div class="micro-hdr">
+        <span id="mTitle">Hover any 3D orb to inspect</span>
+        <span id="mRes" style="font-size:9.5px;color:#6ee7b7"></span>
+      </div>
+      <div class="micro-row"><span>Block Type</span><b id="mBlock">—</b></div>
+      <div class="micro-row"><span>X · Passes Used</span><b id="mPct" style="color:#67e8f9">—</b></div>
+      <div class="micro-row"><span>Y · Think : Output</span><b id="mRatio" style="color:#fde68a">—</b></div>
+      <div class="micro-row"><span>Think / Out Rates</span><b id="mRates">—</b></div>
+      <div class="micro-row"><span>Mean Weight · Hits</span><b id="mWH">—</b></div>
+    </div>
+  </div>
+
+  <!-- Bottom-Left Camera & Filter Dock -->
+  <div class="hud-card cam-dock">
+    <div class="seg" id="presetSeg">
+      <button id="cp-iso" class="active" onclick="setCamPreset('iso')">3D ISO</button>
+      <button id="cp-xy" onclick="setCamPreset('xy')">X–Y PHASE</button>
+      <button id="cp-zy" onclick="setCamPreset('zy')">Z–Y DEPTH</button>
+      <button id="cp-zx" onclick="setCamPreset('zx')">Z–X TOP</button>
+      <button onclick="setCamPreset('reset')">RESET</button>
+    </div>
+    <div class="vsep"></div>
+    <div class="slider-grp">
+      <span>LAYER</span>
+      <input id="slLayer" type="range" min="-1" max="39" value="-1" oninput="setLayerFilter(this.value)" />
+      <b id="slLayerVal" style="color:var(--text);min-width:26px">ALL</b>
+    </div>
+    <div class="slider-grp">
+      <span>SIZE</span>
+      <input id="slSize" type="range" min="5" max="22" value="11" oninput="S.pointScale = Number(this.value)/10" />
+    </div>
+  </div>
+
+  <!-- Bottom-Right Controls Hint -->
+  <div class="hud-card hint-txt">
+    <b>Left-Drag</b> Rotate &nbsp;·&nbsp; <b>Right / Shift-Drag</b> Pan &nbsp;·&nbsp; <b>Scroll</b> Zoom &nbsp;·&nbsp; <b>Click</b> Pin Orb
+  </div>
+</div>
+
+<script>
+const LAYERS = 40, EXPERTS = 256, N_PTS = LAYERS * EXPERTS;
+const FULL_ATTN = new Set([3,7,11,15,19,23,27,31,35,39]);
+let PLE_LAYER = 1;
+
+const S = {
+  available: true,
+  mode: 1,
+  xScale: 'log',       // 'log' | 'lin'
+  colorMode: 'phase',  // 'phase' | 'depth' | 'res'
+  showPlanes: true,
+  showPath: true,
+  autoOrbit: false,
+  sim: false,
+  snap: false,
+  layerFilter: -1,     // -1 = ALL, 0..39 = spotlight layer
+  pointScale: 1.1,
+  maxPct: 35.0,
+  recs: 0,
+  steps: 0,
+  // Per-expert data arrays (10,240)
+  pct: new Float32Array(N_PTS),     // X: 0..100%
+  ybias: new Float32Array(N_PTS),   // Y: -1..+1
+  meanW: new Float32Array(N_PTS),   // 0..1
+  heat: new Float32Array(N_PTS),    // 0..1 live firing pulse
+  hits: new Uint32Array(N_PTS),
+  thRate: new Float32Array(N_PTS),
+  anRate: new Float32Array(N_PTS),
+  res: new Uint8Array(N_PTS).fill(2),
+  top1E: new Int32Array(LAYERS),
+  top1W: new Uint8Array(LAYERS),
+  // 3D world positions [x, y, z] for picking & WebGL2
+  pos3d: new Float32Array(N_PTS * 3),
+  col4d: new Float32Array(N_PTS * 4),
+  size1d: new Float32Array(N_PTS),
+  hoverIdx: -1,
+  pinnedIdx: -1,
+  autoIdx: -1,
+  preset: 'iso',
+  dirtyBuffers: true,
+  es: null,
+};
+
+// Smooth damped 3D orbit/pan/zoom camera
+// yaw = -0.64 puts (-X, -Z) [0%, L00] on the far-left silhouette so Y, Z, and X axes sit cleanly on front/outer edges!
+const CAM = {
+  yaw: -0.64, pitch: 0.29, dist: 5.65,
+  tx: 0.0, ty: -0.05, tz: 0.0,
+  // targets for smooth inertia
+  tyaw: -0.64, tpitch: 0.29, tdist: 5.65,
+  ttx: 0.0, tty: -0.05, ttz: 0.0,
+};
+
+const X_SPAN = 1.15, Y_SPAN = 0.92, Z_SPAN = 1.45;
+
+// ================= Math Helpers (4x4 column-major) =================
+function mat4Mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++)
+    for (let r = 0; r < 4; r++)
+      o[c*4+r] = a[0*4+r]*b[c*4+0] + a[1*4+r]*b[c*4+1] + a[2*4+r]*b[c*4+2] + a[3*4+r]*b[c*4+3];
+  return o;
+}
+function mat4Persp(fovRad, aspect, near, far) {
+  const f = 1.0 / Math.tan(fovRad * 0.5), nf = 1.0 / (near - far);
+  const o = new Float32Array(16);
+  o[0] = f / aspect; o[5] = f; o[10] = (far + near) * nf; o[11] = -1; o[14] = 2 * far * near * nf;
+  return o;
+}
+function mat4LookAt(eye, tgt, up) {
+  let zx = eye[0]-tgt[0], zy = eye[1]-tgt[1], zz = eye[2]-tgt[2];
+  let zl = Math.hypot(zx, zy, zz) || 1; zx/=zl; zy/=zl; zz/=zl;
+  let xx = up[1]*zz - up[2]*zy, xy = up[2]*zx - up[0]*zz, xz = up[0]*zy - up[1]*zx;
+  let xl = Math.hypot(xx, xy, xz) || 1; xx/=xl; xy/=xl; xz/=xl;
+  const yx = zy*xz - zz*xy, yy = zz*xx - zx*xz, yz = zx*xy - zy*xx;
+  const o = new Float32Array(16);
+  o[0]=xx; o[1]=yx; o[2]=zx; o[3]=0;
+  o[4]=xy; o[5]=yy; o[6]=zy; o[7]=0;
+  o[8]=xz; o[9]=yz; o[10]=zz; o[11]=0;
+  o[12]=-(xx*eye[0]+xy*eye[1]+xz*eye[2]);
+  o[13]=-(yx*eye[0]+yy*eye[1]+yz*eye[2]);
+  o[14]=-(zx*eye[0]+zy*eye[1]+zz*eye[2]);
+  o[15]=1;
+  return {m: o, right: [xx, xy, xz], up: [yx, yy, yz], fwd: [-zx, -zy, -zz]};
+}
+function project3D(mvp, x, y, z, w, h) {
+  const cx = mvp[0]*x + mvp[4]*y + mvp[8]*z + mvp[12];
+  const cy = mvp[1]*x + mvp[5]*y + mvp[9]*z + mvp[13];
+  const cz = mvp[2]*x + mvp[6]*y + mvp[10]*z + mvp[14];
+  const cw = mvp[3]*x + mvp[7]*y + mvp[11]*z + mvp[15];
+  if (cw <= 0.05) return null;
+  const ndcX = cx / cw, ndcY = cy / cw, ndcZ = cz / cw;
+  return { sx: (ndcX * 0.5 + 0.5) * w, sy: (0.5 - ndcY * 0.5) * h, ndcZ, cw };
+}
+
+function xToWorld(pct) {
+  if (S.xScale === 'log') {
+    const t = Math.log1p(pct * 2.5) / Math.log1p(100.0 * 2.5);
+    return -X_SPAN + Math.max(0, Math.min(1, t)) * (2 * X_SPAN);
+  }
+  const lim = Math.max(5.0, S.maxPct * 1.08);
+  return -X_SPAN + Math.max(0, Math.min(1, pct / lim)) * (2 * X_SPAN);
+}
+function yToWorld(yb) { return Math.max(-1, Math.min(1, yb)) * Y_SPAN; }
+function zToWorld(layer) { return -Z_SPAN + (layer / (LAYERS - 1)) * (2 * Z_SPAN); }
+
+function hslToRgb(h, s, l) {
+  const c = (1 - Math.abs(2*l - 1)) * s;
+  const x = c * (1 - Math.abs((h / 60) % 2 - 1));
+  const m = l - c/2;
+  let r=0, g=0, b=0;
+  if (h < 60) [r,g,b]=[c,x,0]; else if (h < 120) [r,g,b]=[x,c,0];
+  else if (h < 180) [r,g,b]=[0,c,x]; else if (h < 240) [r,g,b]=[0,x,c];
+  else if (h < 300) [r,g,b]=[x,0,c]; else [r,g,b]=[c,0,x];
+  return [r+m, g+m, b+m];
+}
+
+function rebuildGeometry() {
+  const pos = S.pos3d, col = S.col4d, sz = S.size1d;
+  const lf = S.layerFilter;
+  for (let l = 0; l < LAYERS; l++) {
+    const zw = zToWorld(l);
+    const layerMatch = lf < 0 || lf === l;
+    const isFull = FULL_ATTN.has(l);
+    for (let e = 0; e < EXPERTS; e++) {
+      const i = l * EXPERTS + e;
+      const h = S.hits[i];
+      const pct = S.pct[i];
+      const yb = S.ybias[i];
+      const mw = S.meanW[i];
+      const ht = S.heat[i];
+
+      // Subtle deterministic micro-jitter on Z within a layer slice (±0.012) so overlapping orbs breathe cleanly
+      const jz = (((e * 73 + l * 19) % 256) / 255 - 0.5) * 0.022;
+      pos[i*3+0] = xToWorld(pct);
+      pos[i*3+1] = yToWorld(yb);
+      pos[i*3+2] = zw + jz;
+
+      let r = 0.5, g = 0.6, b = 0.8, a = 0.0;
+      if (h > 0 || ht > 0.02) {
+        if (S.colorMode === 'phase') {
+          if (yb >= 0) {
+            const t = Math.pow(yb, 0.85);
+            r = 0.45 + 0.55 * t; g = 0.52 + 0.22 * t; b = 0.72 * (1 - t) + 0.10 * t;
+          } else {
+            const t = Math.pow(-yb, 0.85);
+            r = 0.45 * (1 - t) + 0.04 * t; g = 0.52 + 0.36 * t; b = 0.72 + 0.26 * t;
+          }
+        } else if (S.colorMode === 'depth') {
+          const t = l / (LAYERS - 1);
+          const rgb = hslToRgb(205 + t * 175, 0.88, 0.58);
+          r = rgb[0]; g = rgb[1]; b = rgb[2];
+        } else {
+          const rc = S.res[i];
+          if (rc === 2) { r = 0.12; g = 0.85; b = 0.58; }
+          else if (rc === 1) { r = 0.14; g = 0.82; b = 0.94; }
+          else { r = 0.96; g = 0.25; b = 0.40; }
+        }
+
+        // Live firing sparks flare incandescent white-gold!
+        if (ht > 0.05) {
+          const k = Math.min(1, ht * 0.85);
+          r = r + (1.0 - r) * k;
+          g = g + (0.96 - g) * k;
+          b = b + (0.78 - b) * k;
+        }
+        a = Math.min(0.95, 0.24 + Math.min(0.55, Math.log1p(pct) * 0.22) + ht * 0.55);
+        if (isFull) a = Math.min(1.0, a + 0.08);
+        if (!layerMatch) a *= 0.08;
+      }
+
+      col[i*4+0] = r; col[i*4+1] = g; col[i*4+2] = b; col[i*4+3] = a;
+      const baseSz = h > 0 ? (3.4 + Math.min(10.0, Math.sqrt(pct) * 1.45) + mw * 7.5 + ht * 10.5) : 0.0;
+      sz[i] = layerMatch ? baseSz : baseSz * 0.48;
+    }
+  }
+  S.dirtyBuffers = true;
+}
+
+// ================= WebGL2 Setup (with graceful Canvas2D fallback) =================
+const glCanvas = document.getElementById('glCanvas');
+const hudCanvas = document.getElementById('hudCanvas');
+const hudCtx = hudCanvas.getContext('2d');
+let gl = glCanvas.getContext('webgl2', {antialias: true, alpha: true, preserveDrawingBuffer: true});
+let glState = null;
+
+function initWebGL() {
+  if (!gl) {
+    document.getElementById('roRenderer').textContent = 'Canvas3D';
+    return;
+  }
+  const vsPts = `#version 300 es
+    precision highp float;
+    layout(location=0) in vec3 aPos;
+    layout(location=1) in vec4 aCol;
+    layout(location=2) in float aSize;
+    uniform mat4 uMvp;
+    uniform float uDpr;
+    uniform float uScale;
+    out vec4 vCol;
+    out float vFog;
+    void main() {
+      vec4 clip = uMvp * vec4(aPos, 1.0);
+      gl_Position = clip;
+      vCol = aCol;
+      float w = max(clip.w, 0.35);
+      // Gentle atmospheric depth cue: near stars pop crisp, deep background softly recedes
+      vFog = clamp(1.26 - w * 0.072, 0.48, 1.05);
+      gl_PointSize = clamp((aSize * uScale * uDpr * 4.0) / w, 0.0, 56.0);
+    }`;
+  const fsPts = `#version 300 es
+    precision highp float;
+    in vec4 vCol;
+    in float vFog;
+    out vec4 outCol;
+    void main() {
+      if (vCol.a <= 0.005) discard;
+      vec2 uv = gl_PointCoord * 2.0 - 1.0;
+      float r2 = dot(uv, uv);
+      if (r2 > 1.0) discard;
+      float r = sqrt(r2);
+      // Glowing spherical neural orb: crisp bright core + soft radial halo
+      float core = smoothstep(0.52, 0.0, r);
+      float halo = exp(-r2 * 3.5);
+      vec3 rgb = mix(vCol.rgb, vec3(1.0, 0.99, 0.94), core * 0.56);
+      rgb *= vFog;
+      float alpha = vCol.a * (halo * 0.78 + core * 0.46) * clamp(vFog + 0.12, 0.55, 1.0);
+      outCol = vec4(rgb * alpha, alpha);
+    }`;
+
+  const vsLines = `#version 300 es
+    precision highp float;
+    layout(location=0) in vec3 aPos;
+    layout(location=1) in vec4 aCol;
+    uniform mat4 uMvp;
+    out vec4 vCol;
+    void main() {
+      gl_Position = uMvp * vec4(aPos, 1.0);
+      vCol = aCol;
+    }`;
+  const fsLines = `#version 300 es
+    precision highp float;
+    in vec4 vCol;
+    out vec4 outCol;
+    void main() { outCol = vCol; }`;
+
+  function compile(vs, fs) {
+    const s1 = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(s1, vs); gl.compileShader(s1);
+    const s2 = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(s2, fs); gl.compileShader(s2);
+    const p = gl.createProgram(); gl.attachShader(p, s1); gl.attachShader(p, s2); gl.linkProgram(p);
+    return p;
+  }
+
+  const progPts = compile(vsPts, fsPts);
+  const progLines = compile(vsLines, fsLines);
+
+  const vaoPts = gl.createVertexArray();
+  gl.bindVertexArray(vaoPts);
+  const bufPos = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufPos);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  const bufCol = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufCol);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
+  const bufSz = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufSz);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 0, 0);
+
+  const vaoLines = gl.createVertexArray();
+  gl.bindVertexArray(vaoLines);
+  const bufLPos = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufLPos);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  const bufLCol = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufLCol);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
+
+  glState = {
+    progPts, progLines, vaoPts, bufPos, bufCol, bufSz, vaoLines, bufLPos, bufLCol,
+    uMvpPts: gl.getUniformLocation(progPts, 'uMvp'),
+    uDprPts: gl.getUniformLocation(progPts, 'uDpr'),
+    uScalePts: gl.getUniformLocation(progPts, 'uScale'),
+    uMvpLines: gl.getUniformLocation(progLines, 'uMvp'),
+  };
+}
+
+// Build translucent frosted glass quads (1:1 equator sheet, subtle floor, isolated layer slice)
+function buildPlanesData() {
+  const vp = [], vc = [];
+  const quad = (p0, p1, p2, p3, r, g, b, a) => {
+    vp.push(...p0, ...p1, ...p2, ...p0, ...p2, ...p3);
+    for (let k = 0; k < 6; k++) vc.push(r, g, b, a);
+  };
+  const X = X_SPAN, Y = Y_SPAN, Z = Z_SPAN;
+  // Subtle dark-indigo floor grounding the volume
+  quad([-X,-Y,-Z], [X,-Y,-Z], [X,-Y,Z], [-X,-Y,Z], 0.06, 0.10, 0.20, 0.24);
+  if (S.showPlanes) {
+    // Translucent 1:1 Balanced Equator glass horizon
+    quad([-X,0,-Z], [X,0,-Z], [X,0,Z], [-X,0,Z], 0.36, 0.56, 0.88, 0.055);
+    // Highlighted glass pane when isolating a specific layer
+    if (S.layerFilter >= 0) {
+      const z = zToWorld(S.layerFilter);
+      const isF = FULL_ATTN.has(S.layerFilter), isP = S.layerFilter === PLE_LAYER;
+      const col = isF ? [0.96, 0.62, 0.08, 0.09] : (isP ? [0.14, 0.83, 0.94, 0.10] : [0.70, 0.78, 0.96, 0.07]);
+      quad([-X,-Y,z], [X,-Y,z], [X,Y,z], [-X,Y,z], ...col);
+    }
+  }
+  return { pos: new Float32Array(vp), col: new Float32Array(vc), count: vp.length / 3 };
+}
+
+// Compute best unobstructed outer bounding-box edges for X, Y, Z axes given current camera
+function pickAxisEdges(camRight, eye) {
+  const X = X_SPAN, Z = Z_SPAN;
+  // 1. Y-axis: choose vertical edge with minimum screen-X (leftmost silhouette!)
+  const vCorners = [[-X, -Z], [-X, Z], [X, -Z], [X, Z]];
+  let yEdge = vCorners[0], bestRx = 1e9;
+  for (const c of vCorners) {
+    const rx = c[0] * camRight[0] + c[1] * camRight[2];
+    if (rx < bestRx) { bestRx = rx; yEdge = c; }
+  }
+  // 2. X-axis: choose front-most bottom X edge (closest Z to camera)
+  const xEdgeZ = eye[2] >= 0 ? Z : -Z;
+  // 3. Z-axis: choose front-most bottom Z edge (closest X to camera)
+  const zEdgeX = eye[0] >= 0 ? X : -X;
+  return { yx: yEdge[0], yz: yEdge[1], xz: xEdgeZ, zx: zEdgeX };
+}
+
+function catmullRom(p0, p1, p2, p3, t) {
+  const t2 = t * t, t3 = t2 * t;
+  return [
+    0.5 * ((2*p1[0]) + (-p0[0]+p2[0])*t + (2*p0[0]-5*p1[0]+4*p2[0]-p3[0])*t2 + (-p0[0]+3*p1[0]-3*p2[0]+p3[0])*t3),
+    0.5 * ((2*p1[1]) + (-p0[1]+p2[1])*t + (2*p0[1]-5*p1[1]+4*p2[1]-p3[1])*t2 + (-p0[1]+3*p1[1]-3*p2[1]+p3[1])*t3),
+    0.5 * ((2*p1[2]) + (-p0[2]+p2[2])*t + (2*p0[2]-5*p1[2]+4*p2[2]-p3[2])*t2 + (-p0[2]+3*p1[2]-3*p2[2]+p3[2])*t3),
+  ];
+}
+
+// Build static + dynamic wireframe geometry (bounding box, floor grid, 1:1 equator, Full-Attn planes)
+function buildLinesData(axes) {
+  const vp = [], vc = [];
+  const seg = (x0,y0,z0, x1,y1,z1, r,g,b,a) => {
+    vp.push(x0,y0,z0, x1,y1,z1);
+    vc.push(r,g,b,a, r,g,b,a);
+  };
+  const X = X_SPAN, Y = Y_SPAN, Z = Z_SPAN;
+
+  // Outer bounding box edges (subtle architectural chrome)
+  const br=0.45, bg=0.60, bb=0.82, ba=0.19;
+  seg(-X,-Y,-Z,  X,-Y,-Z, br,bg,bb,ba); seg( X,-Y,-Z,  X,-Y, Z, br,bg,bb,ba);
+  seg( X,-Y, Z, -X,-Y, Z, br,bg,bb,ba); seg(-X,-Y, Z, -X,-Y,-Z, br,bg,bb,ba);
+  seg(-X, Y,-Z,  X, Y,-Z, br,bg,bb,ba); seg( X, Y,-Z,  X, Y, Z, br,bg,bb,ba);
+  seg( X, Y, Z, -X, Y, Z, br,bg,bb,ba); seg(-X, Y, Z, -X, Y,-Z, br,bg,bb,ba);
+  seg(-X,-Y,-Z, -X, Y,-Z, br,bg,bb,ba); seg( X,-Y,-Z,  X, Y,-Z, br,bg,bb,ba);
+  seg( X,-Y, Z,  X, Y, Z, br,bg,bb,ba); seg(-X,-Y, Z, -X, Y, Z, br,bg,bb,ba);
+
+  // Highlighted colored primary axes on the dynamically chosen unobstructed outer edges!
+  seg(-X, -Y, axes.xz,  X, -Y, axes.xz, 0.14, 0.83, 0.94, 0.90); // X cyan
+  seg(axes.yx, -Y, axes.yz, axes.yx, Y, axes.yz, 0.96, 0.62, 0.08, 0.90); // Y amber
+  seg(axes.zx, -Y, -Z, axes.zx, -Y, Z, 0.72, 0.42, 0.98, 0.90); // Z violet
+
+  // Crisp tick notches along the outer X, Y, Z axes
+  const xTicks = S.xScale === 'log' ? [0.5, 2, 5, 15, 40, 100] : [0, 0.25, 0.5, 0.75, 1.0].map(f => Math.round(f * Math.max(5, S.maxPct * 1.08)));
+  const xOut = axes.xz >= 0 ? 0.045 : -0.045;
+  for (const v of xTicks) {
+    const xw = xToWorld(v);
+    seg(xw, -Y, axes.xz, xw, -Y, axes.xz + xOut, 0.14, 0.83, 0.94, 0.65);
+  }
+  const zOut = axes.zx >= 0 ? 0.045 : -0.045;
+  for (const l of [0, 3, 7, 15, 23, 31, 39]) {
+    const zw = zToWorld(l);
+    seg(axes.zx, -Y, zw, axes.zx + zOut, -Y, zw, 0.72, 0.42, 0.98, 0.65);
+  }
+
+  if (S.showPlanes) {
+    // Horizontal 1:1 Balanced Equator Grid (y = 0)
+    for (let k = 1; k < 8; k++) {
+      const x = -X + (k / 8) * (2 * X);
+      seg(x, 0, -Z, x, 0, Z, 0.55, 0.72, 0.96, 0.10);
+    }
+    for (let k = 1; k < 10; k++) {
+      const z = -Z + (k / 10) * (2 * Z);
+      seg(-X, 0, z, X, 0, z, 0.55, 0.72, 0.96, 0.10);
+    }
+    // Emphasized 1:1 equator border
+    seg(-X,0,-Z, X,0,-Z, 0.78,0.88,1.0,0.40); seg(X,0,-Z, X,0,Z, 0.78,0.88,1.0,0.40);
+    seg(X,0,Z, -X,0,Z, 0.78,0.88,1.0,0.40); seg(-X,0,Z, -X,0,-Z, 0.78,0.88,1.0,0.40);
+
+    // 10 Full-Attention + Sparse Indexer slice frames along Z + L01 PLE frame!
+    for (let l = 0; l < LAYERS; l++) {
+      const z = zToWorld(l);
+      if (FULL_ATTN.has(l)) {
+        const a = S.layerFilter === l ? 0.70 : 0.12;
+        seg(-X,-Y,z, X,-Y,z, 0.96,0.62,0.08,a); seg(X,-Y,z, X,Y,z, 0.96,0.62,0.08,a);
+        seg(X,Y,z, -X,Y,z, 0.96,0.62,0.08,a); seg(-X,Y,z, -X,-Y,z, 0.96,0.62,0.08,a);
+      } else if (l === PLE_LAYER) {
+        const a = S.layerFilter === l ? 0.80 : 0.26;
+        seg(-X,-Y,z, X,-Y,z, 0.14,0.83,0.94,a); seg(X,-Y,z, X,Y,z, 0.14,0.83,0.94,a);
+        seg(X,Y,z, -X,Y,z, 0.14,0.83,0.94,a); seg(-X,Y,z, -X,-Y,z, 0.14,0.83,0.94,a);
+      } else if (S.layerFilter === l) {
+        seg(-X,-Y,z, X,-Y,z, 1,1,1,0.60); seg(X,-Y,z, X,Y,z, 1,1,1,0.60);
+        seg(X,Y,z, -X,Y,z, 1,1,1,0.60); seg(-X,Y,z, -X,-Y,z, 1,1,1,0.60);
+      }
+    }
+  }
+
+  // Smooth Catmull-Rom 3D Synaptic Path connecting Top-1 expert across Layers L00 -> L39
+  if (S.showPath && S.recs > 0) {
+    const pts = [];
+    for (let l = 0; l < LAYERS; l++) {
+      const e = S.top1E[l];
+      if (e < 0 || e >= EXPERTS || S.top1W[l] === 0) continue;
+      const idx = l * EXPERTS + e;
+      pts.push([S.pos3d[idx*3], S.pos3d[idx*3+1], S.pos3d[idx*3+2], l / (LAYERS - 1)]);
+    }
+    const pathAlpha = S.preset === 'xy' ? 0.24 : (S.preset === 'zy' ? 0.68 : 0.44);
+    const SUB = 5;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[Math.min(pts.length - 1, i + 2)];
+      let prev = p1;
+      for (let s = 1; s <= SUB; s++) {
+        const u = s / SUB;
+        const cur = catmullRom(p0, p1, p2, p3, u);
+        const t = p1[3] + (p2[3] - p1[3]) * u;
+        const r = 0.14 + 0.84 * t, g = 0.85 - 0.16 * t, b = 0.96 - 0.78 * t;
+        seg(prev[0], prev[1], prev[2], cur[0], cur[1], cur[2], r, g, b, pathAlpha);
+        prev = cur;
+      }
+    }
+  }
+
+  return { pos: new Float32Array(vp), col: new Float32Array(vc), count: vp.length / 3 };
+}
+
+// ================= Camera & Mouse Interaction =================
+let currentMvp = new Float32Array(16);
+let lastCamRight = [1,0,0], lastCamUp = [0,1,0], lastCamFwd = [0,0,-1], lastEye = [0,0,5];
+
+function computeMvp(w, h) {
+  const ease = S.snap ? 1.0 : 0.16;
+  if (S.autoOrbit && !S.snap) CAM.tyaw += 0.0055;
+  CAM.yaw += (CAM.tyaw - CAM.yaw) * ease;
+  CAM.pitch += (CAM.tpitch - CAM.pitch) * ease;
+  CAM.dist += (CAM.tdist - CAM.dist) * ease;
+  CAM.tx += (CAM.ttx - CAM.tx) * ease;
+  CAM.ty += (CAM.tty - CAM.ty) * ease;
+  CAM.tz += (CAM.ttz - CAM.tz) * ease;
+
+  const cp = Math.cos(CAM.pitch), sp = Math.sin(CAM.pitch);
+  const cy = Math.cos(CAM.yaw), sy = Math.sin(CAM.yaw);
+  const eye = [
+    CAM.tx + CAM.dist * cp * sy,
+    CAM.ty + CAM.dist * sp,
+    CAM.tz + CAM.dist * cp * cy,
+  ];
+  const view = mat4LookAt(eye, [CAM.tx, CAM.ty, CAM.tz], [0, 1, 0]);
+  lastCamRight = view.right; lastCamUp = view.up; lastCamFwd = view.fwd; lastEye = eye;
+  const proj = mat4Persp(36 * Math.PI / 180, Math.max(0.1, w / Math.max(1, h)), 0.1, 40.0);
+  currentMvp = mat4Mul(proj, view.m);
+  return currentMvp;
+}
+
+const vpEl = document.getElementById('viewport');
+let dragMode = null, lastMx = 0, lastMy = 0, downMx = 0, downMy = 0;
+
+vpEl.addEventListener('contextmenu', e => e.preventDefault());
+vpEl.addEventListener('mousedown', e => {
+  if (e.target.closest('.hud-card')) return;
+  dragMode = (e.button === 2 || e.button === 1 || e.shiftKey) ? 'pan' : 'rot';
+  lastMx = downMx = e.clientX; lastMy = downMy = e.clientY;
+  vpEl.classList.add('dragging');
+  if (S.autoOrbit) toggleOrbit();
+});
+window.addEventListener('mouseup', e => {
+  if (dragMode && Math.hypot(e.clientX - downMx, e.clientY - downMy) < 4) {
+    if (S.hoverIdx >= 0) { S.pinnedIdx = S.hoverIdx; updateMicroscope(S.pinnedIdx); }
+    else { S.pinnedIdx = -1; }
+  }
+  dragMode = null;
+  vpEl.classList.remove('dragging');
+});
+window.addEventListener('mousemove', e => {
+  const dx = e.clientX - lastMx, dy = e.clientY - lastMy;
+  lastMx = e.clientX; lastMy = e.clientY;
+  if (dragMode === 'rot') {
+    CAM.tyaw -= dx * 0.0065;
+    CAM.tpitch = Math.max(-1.42, Math.min(1.42, CAM.tpitch + dy * 0.0065));
+    S.preset = 'free';
+    ['iso','xy','zy','zx'].forEach(k => document.getElementById('cp-' + k)?.classList.remove('active'));
+  } else if (dragMode === 'pan') {
+    const panSpd = CAM.tdist * 0.0014;
+    CAM.ttx += (-lastCamRight[0] * dx + lastCamUp[0] * dy) * panSpd;
+    CAM.tty += (-lastCamRight[1] * dx + lastCamUp[1] * dy) * panSpd;
+    CAM.ttz += (-lastCamRight[2] * dx + lastCamUp[2] * dy) * panSpd;
+  } else if (!e.target.closest('.hud-card')) {
+    pickNearest(e.clientX, e.clientY);
+  }
+});
+vpEl.addEventListener('wheel', e => {
+  if (e.target.closest('.hud-card')) return;
+  e.preventDefault();
+  const factor = Math.exp(e.deltaY * 0.0011);
+  CAM.tdist = Math.max(1.25, Math.min(9.5, CAM.tdist * factor));
+}, {passive: false});
+
+function pickNearest(clientX, clientY) {
+  const r = vpEl.getBoundingClientRect();
+  const mx = clientX - r.left, my = clientY - r.top;
+  const w = r.width, h = r.height;
+  let best = -1, bestD2 = 196; // 14px radius
+  let bestZ = 999;
+  const pos = S.pos3d;
+  for (let i = 0; i < N_PTS; i++) {
+    if (S.hits[i] === 0 && S.heat[i] < 0.02) continue;
+    if (S.layerFilter >= 0 && Math.floor(i / EXPERTS) !== S.layerFilter) continue;
+    const p = project3D(currentMvp, pos[i*3], pos[i*3+1], pos[i*3+2], w, h);
+    if (!p) continue;
+    const d2 = (p.sx - mx)**2 + (p.sy - my)**2;
+    if (d2 < bestD2 && (d2 < bestD2 * 0.7 || p.ndcZ < bestZ)) {
+      best = i; bestD2 = d2; bestZ = p.ndcZ;
+    }
+  }
+  S.hoverIdx = best;
+  if (best >= 0) updateMicroscope(best);
+  else if (S.pinnedIdx >= 0) updateMicroscope(S.pinnedIdx);
+}
+
+function updateMicroscope(idx) {
+  const l = Math.floor(idx / EXPERTS), e = idx % EXPERTS;
+  const rc = S.res[idx];
+  const rNames = ['HOST RAM', 'VRAM CACHED', 'VRAM PINNED', 'PEER'];
+  const rCols = ['#fda4af', '#67e8f9', '#6ee7b7', '#cbd5e1'];
+  document.getElementById('mTitle').textContent = `L${String(l).padStart(2,'0')} · Expert #${e}`;
+  const mRes = document.getElementById('mRes');
+  mRes.textContent = rNames[rc] || 'VRAM';
+  mRes.style.color = rCols[rc] || '#6ee7b7';
+
+  document.getElementById('mBlock').textContent = FULL_ATTN.has(l) ? 'Full Attn + Sparse Idx' : (l === PLE_LAYER ? 'PLE/Engram + DeltaNet' : 'Gated DeltaNet');
+  document.getElementById('mPct').textContent = `${S.pct[idx].toFixed(2)}% of passes`;
+
+  const rt = S.thRate[idx] * 100, ra = S.anRate[idx] * 100;
+  let ratioStr = '1.0 : 1 (Balanced)';
+  if (rt > 0.001 && ra > 0.001) {
+    ratioStr = rt >= ra ? `${(rt / ra).toFixed(2)} : 1 THINK` : `1 : ${(ra / rt).toFixed(2)} OUT`;
+  } else if (rt > 0.001) ratioStr = '∞ : 1 (Pure THINK)';
+  else if (ra > 0.001) ratioStr = '1 : ∞ (Pure OUT)';
+  document.getElementById('mRatio').textContent = ratioStr;
+  document.getElementById('mRates').textContent = `Think ${rt.toFixed(1)}% · Out ${ra.toFixed(1)}%`;
+  document.getElementById('mWH').textContent = `${(S.meanW[idx]*100).toFixed(1)}% · ${S.hits[idx].toLocaleString()} hits`;
+}
+
+// ================= Render Loop (WebGL2 + Crisp 2D Projected Labels HUD) =================
+function renderFrame() {
+  const dpr = window.devicePixelRatio || 1;
+  const cw = vpEl.clientWidth, ch = vpEl.clientHeight;
+  if (cw <= 0 || ch <= 0) return;
+
+  const pw = Math.floor(cw * dpr), ph = Math.floor(ch * dpr);
+  if (glCanvas.width !== pw || glCanvas.height !== ph) { glCanvas.width = pw; glCanvas.height = ph; }
+  if (hudCanvas.width !== pw || hudCanvas.height !== ph) { hudCanvas.width = pw; hudCanvas.height = ph; }
+
+  const mvp = computeMvp(cw, ch);
+  const axes = pickAxisEdges(lastCamRight, lastEye);
+  const planes = buildPlanesData();
+  const lines = buildLinesData(axes);
+
+  if (gl && glState) {
+    gl.viewport(0, 0, pw, ph);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+
+    // 1. Draw translucent glass planes (floor, 1:1 equator horizon, isolated layer slice)
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(glState.progLines);
+    gl.uniformMatrix4fv(glState.uMvpLines, false, mvp);
+    gl.bindVertexArray(glState.vaoLines);
+    if (planes.count > 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, glState.bufLPos);
+      gl.bufferData(gl.ARRAY_BUFFER, planes.pos, gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glState.bufLCol);
+      gl.bufferData(gl.ARRAY_BUFFER, planes.col, gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.TRIANGLES, 0, planes.count);
+    }
+
+    // 2. Draw architectural wireframe, planes & smooth 3D synaptic spline
+    gl.bindBuffer(gl.ARRAY_BUFFER, glState.bufLPos);
+    gl.bufferData(gl.ARRAY_BUFFER, lines.pos, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, glState.bufLCol);
+    gl.bufferData(gl.ARRAY_BUFFER, lines.col, gl.DYNAMIC_DRAW);
+    gl.drawArrays(gl.LINES, 0, lines.count);
+
+    // 3. Draw 10,240 glowing 3D neural orbs (premultiplied additive-soft glow!)
+    gl.disable(gl.DEPTH_TEST);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(glState.progPts);
+    gl.uniformMatrix4fv(glState.uMvpPts, false, mvp);
+    gl.uniform1f(glState.uDprPts, dpr);
+    gl.uniform1f(glState.uScalePts, S.pointScale);
+    gl.bindVertexArray(glState.vaoPts);
+    if (S.dirtyBuffers) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, glState.bufPos);
+      gl.bufferData(gl.ARRAY_BUFFER, S.pos3d, gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glState.bufCol);
+      gl.bufferData(gl.ARRAY_BUFFER, S.col4d, gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glState.bufSz);
+      gl.bufferData(gl.ARRAY_BUFFER, S.size1d, gl.DYNAMIC_DRAW);
+      S.dirtyBuffers = false;
+    }
+    gl.drawArrays(gl.POINTS, 0, N_PTS);
+  } else {
+    // Graceful Canvas 2D 3D-projected fallback
+    renderCanvas2DFallback(mvp, lines, cw, ch, dpr);
+  }
+
+  // 4. Crisp 2D HUD Overlay: non-overlapping outer-edge axis ticks, pill captions, reticle & 3D gizmo
+  const ctx = hudCtx;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cw, ch);
+  ctx.textBaseline = 'middle';
+
+  const boxCenter = project3D(mvp, 0, 0, 0, cw, ch) || { sx: cw * 0.5, sy: ch * 0.5 };
+
+  // Compute screen-space outward normal perpendicular to a 3D axis segment (pointing away from box center)
+  const axisOutNormal = (pA, pB, pMid) => {
+    if (!pA || !pB || !pMid) return [0, 1];
+    let dx = pB.sx - pA.sx, dy = pB.sy - pA.sy;
+    const len = Math.hypot(dx, dy);
+    if (len < 12) return [0, 1];
+    // two perpendicular candidates
+    let nx = -dy / len, ny = dx / len;
+    const vx = pMid.sx - boxCenter.sx, vy = pMid.sy - boxCenter.sy;
+    if (nx * vx + ny * vy < 0) { nx = -nx; ny = -ny; }
+    return [nx, ny];
+  };
+
+  const drawPill = (sx, sy, text, color, align = 'center', bg = 'rgba(5,8,16,0.78)', border = null, font = '600 10px "JetBrains Mono", monospace') => {
+    ctx.font = font;
+    const tw = ctx.measureText(text).width;
+    const padX = 5, h = 16;
+    let bx = sx - tw * 0.5 - padX;
+    if (align === 'right') bx = sx - tw - padX;
+    else if (align === 'left') bx = sx - padX;
+    const by = sy - h * 0.5;
+    if (bg) {
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw + padX * 2, h, 4);
+      ctx.fill();
+    }
+    if (border) {
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw + padX * 2, h, 4);
+      ctx.stroke();
+    }
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    ctx.fillText(text, sx, sy + 0.5);
+  };
+
+  // --- X-axis ticks & title (% of passes used) on unobstructed front-bottom edge ---
+  const xP0 = project3D(mvp, -X_SPAN, -Y_SPAN, axes.xz, cw, ch);
+  const xP1 = project3D(mvp,  X_SPAN, -Y_SPAN, axes.xz, cw, ch);
+  const xMid = project3D(mvp, 0, -Y_SPAN, axes.xz, cw, ch);
+  const xSpanPx = (xP0 && xP1) ? Math.hypot(xP1.sx - xP0.sx, xP1.sy - xP0.sy) : 0;
+  if (xSpanPx > 55) {
+    const [xnx, xny] = axisOutNormal(xP0, xP1, xMid);
+    const xTicks = S.xScale === 'log' ? [0.5, 2, 5, 15, 40, 100] : [0, 0.25, 0.5, 0.75, 1.0].map(f => Math.round(f * Math.max(5, S.maxPct * 1.08)));
+    for (const v of xTicks) {
+      const p = project3D(mvp, xToWorld(v), -Y_SPAN, axes.xz, cw, ch);
+      if (!p || p.ndcZ < -1 || p.ndcZ > 1) continue;
+      drawPill(p.sx + xnx * 16, p.sy + xny * 16, `${v}%`, 'rgba(103,232,249,0.92)', 'center', 'rgba(4,7,14,0.62)');
+    }
+    if (xMid) {
+      drawPill(xMid.sx + xnx * 39, xMid.sy + xny * 39, 'X · % PASSES USED →', '#67e8f9', 'center', 'rgba(5,10,20,0.86)', 'rgba(34,211,238,0.34)', '700 10.5px "JetBrains Mono", monospace');
+    }
+  }
+
+  // --- Y-axis ticks & title (Thinking : Output ratio) on leftmost unobstructed silhouette edge ---
+  const yP0 = project3D(mvp, axes.yx, -Y_SPAN, axes.yz, cw, ch);
+  const yP1 = project3D(mvp, axes.yx,  Y_SPAN, axes.yz, cw, ch);
+  const ySpanPx = (yP0 && yP1) ? Math.hypot(yP1.sx - yP0.sx, yP1.sy - yP0.sy) : 0;
+  if (ySpanPx > 55) {
+    const ySpec = [
+      [ Y_SPAN,       '100% THINK', '#fde68a'],
+      [ Y_SPAN * 0.5, '3:1 THINK',  'rgba(253,230,138,0.82)'],
+      [ 0,            '1:1 BAL',    '#e2e8f0'],
+      [-Y_SPAN * 0.5, '1:3 OUT',    'rgba(103,232,249,0.82)'],
+      [-Y_SPAN,       '100% OUT',   '#22d3ee'],
+    ];
+    for (const [yw, txt, col] of ySpec) {
+      const p = project3D(mvp, axes.yx, yw, axes.yz, cw, ch);
+      if (!p || p.ndcZ < -1 || p.ndcZ > 1) continue;
+      drawPill(p.sx - 14, p.sy, txt, col, 'right', 'rgba(5,8,16,0.78)', yw === 0 ? 'rgba(148,178,224,0.28)' : null);
+    }
+    const yMid = project3D(mvp, axes.yx, Y_SPAN + 0.12, axes.yz, cw, ch);
+    if (yMid) {
+      drawPill(yMid.sx, yMid.sy, 'Y · THINK : OUTPUT', '#fde68a', 'left', 'rgba(16,12,6,0.86)', 'rgba(245,158,11,0.38)', '700 10.5px "JetBrains Mono", monospace');
+    }
+  }
+
+  // --- Z-axis ticks & title (Layer Depth L00..L39) on unobstructed front-bottom edge ---
+  const zP0 = project3D(mvp, axes.zx, -Y_SPAN, -Z_SPAN, cw, ch);
+  const zP1 = project3D(mvp, axes.zx, -Y_SPAN,  Z_SPAN, cw, ch);
+  const zMid = project3D(mvp, axes.zx, -Y_SPAN, 0, cw, ch);
+  const zSpanPx = (zP0 && zP1) ? Math.hypot(zP1.sx - zP0.sx, zP1.sy - zP0.sy) : 0;
+  if (zSpanPx > 55) {
+    const [znx, zny] = axisOutNormal(zP0, zP1, zMid);
+    const zTicks = [0, 3, 7, 15, 23, 31, 39];
+    for (const l of zTicks) {
+      const p = project3D(mvp, axes.zx, -Y_SPAN, zToWorld(l), cw, ch);
+      if (!p || p.ndcZ < -1 || p.ndcZ > 1) continue;
+      const col = FULL_ATTN.has(l) ? '#fbbf24' : '#d8b4fe';
+      drawPill(p.sx + znx * 18, p.sy + zny * 18, `L${String(l).padStart(2,'0')}`, col, 'center', 'rgba(4,7,14,0.62)');
+    }
+    if (zMid) {
+      drawPill(zMid.sx + znx * 42, zMid.sy + zny * 42, 'Z · LAYER DEPTH →', '#e9d5ff', 'center', 'rgba(12,6,22,0.86)', 'rgba(168,85,247,0.38)', '700 10.5px "JetBrains Mono", monospace');
+    }
+  }
+
+  // Subtle architectural callout for L01 PLE slice when PLANES is active
+  if (S.showPlanes && zSpanPx > 90) {
+    const pleP = project3D(mvp, -axes.zx, Y_SPAN, zToWorld(PLE_LAYER), cw, ch);
+    if (pleP && pleP.ndcZ > -1 && pleP.ndcZ < 1) {
+      drawPill(pleP.sx + 6, pleP.sy - 10, 'L01 PLE', '#67e8f9', 'left', 'rgba(4,12,20,0.74)', 'rgba(34,211,238,0.30)', '600 9px "JetBrains Mono", monospace');
+    }
+  }
+
+  // --- Hover / Pinned / Auto-Spotlight Target Reticle + Equator Drop-Line + Floating Tag ---
+  const drawReticle = (idx, col, rad, label) => {
+    if (idx < 0 || idx >= N_PTS) return;
+    const px = S.pos3d[idx*3], py = S.pos3d[idx*3+1], pz = S.pos3d[idx*3+2];
+    const p = project3D(mvp, px, py, pz, cw, ch);
+    if (!p || p.ndcZ < -1 || p.ndcZ > 1) return;
+    ctx.save();
+    // Dashed drop-line to 1:1 equator plane with anchor dot
+    const peq = project3D(mvp, px, 0, pz, cw, ch);
+    if (peq) {
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath(); ctx.moveTo(p.sx, p.sy); ctx.lineTo(peq.sx, peq.sy); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(peq.sx, peq.sy, 2.5, 0, Math.PI * 2); ctx.fill();
+    }
+    // Outer ring + subtle crosshair ticks
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.6;
+    ctx.shadowColor = col; ctx.shadowBlur = 10;
+    ctx.beginPath(); ctx.arc(p.sx, p.sy, rad, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(p.sx - rad - 5, p.sy); ctx.lineTo(p.sx - rad - 1, p.sy);
+    ctx.moveTo(p.sx + rad + 1, p.sy); ctx.lineTo(p.sx + rad + 5, p.sy);
+    ctx.moveTo(p.sx, p.sy - rad - 5); ctx.lineTo(p.sx, p.sy - rad - 1);
+    ctx.moveTo(p.sx, p.sy + rad + 1); ctx.lineTo(p.sx, p.sy + rad + 5);
+    ctx.stroke();
+    ctx.restore();
+
+    if (label) {
+      const l = Math.floor(idx / EXPERTS), e = idx % EXPERTS;
+      const tag = `L${String(l).padStart(2,'0')}·E#${e}  ${S.pct[idx].toFixed(1)}%`;
+      const goRight = p.sx < cw - 240;
+      const tx = p.sx + (goRight ? rad + 12 : -(rad + 12));
+      drawPill(tx, p.sy - 4, tag, '#ffffff', goRight ? 'left' : 'right', 'rgba(6,10,20,0.88)', col, '700 10px "JetBrains Mono", monospace');
+    }
+  };
+
+  if (S.hoverIdx >= 0) {
+    if (S.pinnedIdx >= 0 && S.pinnedIdx !== S.hoverIdx) drawReticle(S.pinnedIdx, '#fbbf24', 10, false);
+    drawReticle(S.hoverIdx, '#ffffff', 10, true);
+  } else if (S.pinnedIdx >= 0) {
+    drawReticle(S.pinnedIdx, '#fbbf24', 11, true);
+  } else if (S.autoIdx >= 0) {
+    drawReticle(S.autoIdx, '#38bdf8', 10, true);
+  }
+
+  // --- Live 3D Orientation Tri-Axis Gizmo (bottom-right above controls hint) ---
+  drawOrientationGizmo(ctx, cw - 52, ch - 84, 26);
+}
+
+function drawOrientationGizmo(ctx, cx, cy, R) {
+  ctx.save();
+  // Frosted circular housing
+  ctx.fillStyle = 'rgba(7, 11, 20, 0.72)';
+  ctx.strokeStyle = 'rgba(148, 178, 224, 0.20)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(cx, cy, R + 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  const basis = [
+    { vec: [1, 0, 0], lbl: 'X', col: '#22d3ee' },
+    { vec: [0, 1, 0], lbl: 'Y', col: '#f59e0b' },
+    { vec: [0, 0, 1], lbl: 'Z', col: '#c084fc' },
+  ].map(a => {
+    const sx = a.vec[0]*lastCamRight[0] + a.vec[1]*lastCamRight[1] + a.vec[2]*lastCamRight[2];
+    const sy = -(a.vec[0]*lastCamUp[0] + a.vec[1]*lastCamUp[1] + a.vec[2]*lastCamUp[2]);
+    const sz = a.vec[0]*lastCamFwd[0] + a.vec[1]*lastCamFwd[1] + a.vec[2]*lastCamFwd[2];
+    return { ...a, sx, sy, sz };
+  }).sort((a, b) => b.sz - a.sz); // draw farthest axis first
+
+  for (const a of basis) {
+    const ex = cx + a.sx * R, ey = cy + a.sy * R;
+    ctx.strokeStyle = a.col;
+    ctx.globalAlpha = a.sz > 0 ? 0.50 : 0.95;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.fillStyle = a.col;
+    ctx.beginPath(); ctx.arc(ex, ey, 3.0, 0, Math.PI * 2); ctx.fill();
+    ctx.font = '700 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(a.lbl, cx + a.sx * (R + 8), cy + a.sy * (R + 8));
+  }
+  ctx.restore();
+}
+
+function renderCanvas2DFallback(mvp, lines, cw, ch, dpr) {
+  const ctx = glCanvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cw, ch);
+  ctx.lineWidth = 1;
+  for (let i = 0; i < lines.count; i += 2) {
+    const p0 = project3D(mvp, lines.pos[i*3], lines.pos[i*3+1], lines.pos[i*3+2], cw, ch);
+    const p1 = project3D(mvp, lines.pos[(i+1)*3], lines.pos[(i+1)*3+1], lines.pos[(i+1)*3+2], cw, ch);
+    if (!p0 || !p1) continue;
+    ctx.strokeStyle = `rgba(${Math.round(lines.col[i*4]*255)},${Math.round(lines.col[i*4+1]*255)},${Math.round(lines.col[i*4+2]*255)},${lines.col[i*4+3]})`;
+    ctx.beginPath(); ctx.moveTo(p0.sx, p0.sy); ctx.lineTo(p1.sx, p1.sy); ctx.stroke();
+  }
+  for (let i = 0; i < N_PTS; i++) {
+    const a = S.col4d[i*4+3];
+    if (a <= 0.02) continue;
+    const p = project3D(mvp, S.pos3d[i*3], S.pos3d[i*3+1], S.pos3d[i*3+2], cw, ch);
+    if (!p) continue;
+    const rad = Math.max(1.2, (S.size1d[i] * S.pointScale * 1.4) / Math.max(0.5, p.cw));
+    ctx.fillStyle = `rgba(${Math.round(S.col4d[i*4]*255)},${Math.round(S.col4d[i*4+1]*255)},${Math.round(S.col4d[i*4+2]*255)},${a})`;
+    ctx.beginPath(); ctx.arc(p.sx, p.sy, rad, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+// ================= Data Ingestion (Real Live QEngine /api/telem/cloud3d) =================
+function b64Bytes(s) {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function ingestCloud(d) {
+  S.available = d.available !== false;
+  if (typeof d.mode === 'number' && !S.sim) { S.mode = d.mode; syncModeButtons(); }
+  if (Array.isArray(d.full_attn)) { FULL_ATTN.clear(); d.full_attn.forEach((v, i) => { if (v) FULL_ATTN.add(i); }); }
+  if (typeof d.ple_layer === 'number') PLE_LAYER = d.ple_layer;
+  S.recs = d.recs || 0;
+  S.steps = d.steps || 0;
+  S.maxPct = Math.max(5.0, d.max_pct || 25.0);
+
+  if (d.x_u16_b64) {
+    const x16 = new Uint16Array(b64Bytes(d.x_u16_b64).buffer);
+    const y16 = new Int16Array(b64Bytes(d.y_i16_b64).buffer);
+    const w8 = b64Bytes(d.w_u8_b64);
+    const h8 = b64Bytes(d.h_u8_b64);
+    const hits32 = new Uint32Array(b64Bytes(d.hits_u32_b64).buffer);
+    const th16 = new Uint16Array(b64Bytes(d.th_u16_b64).buffer);
+    const an16 = new Uint16Array(b64Bytes(d.an_u16_b64).buffer);
+    const r8 = b64Bytes(d.res_u8_b64);
+    for (let i = 0; i < Math.min(N_PTS, x16.length); i++) {
+      S.pct[i] = x16[i] / 655.35;
+      S.ybias[i] = y16[i] / 32767.0;
+      S.meanW[i] = w8[i] / 255.0;
+      S.heat[i] = h8[i] / 255.0;
+      S.hits[i] = hits32[i];
+      S.thRate[i] = th16[i] / 65535.0;
+      S.anRate[i] = an16[i] / 65535.0;
+      S.res[i] = r8[i];
+    }
+  }
+  if (Array.isArray(d.top1_e)) {
+    for (let l = 0; l < Math.min(LAYERS, d.top1_e.length); l++) {
+      S.top1E[l] = d.top1_e[l];
+      S.top1W[l] = (d.top1_w && d.top1_w[l]) || 0;
+    }
+  }
+  rebuildGeometry();
+
+  // Update HUD readouts
+  const rate = d.rate || {};
+  const tps = rate.tok_s_1 || rate.tok_s_10 || rate.tok_s_60 || 0;
+  document.getElementById('roTps').textContent = `${tps.toFixed(1)} t/s`;
+  const sms = d.step_us > 0 ? d.step_us / 1000 : (rate.step_ms || 0);
+  document.getElementById('roStep').textContent = `${sms.toFixed(2)} ms`;
+  const act = d.active_experts || 0;
+  document.getElementById('roAct').textContent = `${act.toLocaleString()} / 10.2k`;
+  document.getElementById('axXMax').textContent = S.xScale === 'log' ? `(0–100% log)` : `(0–${Math.round(S.maxPct)}%)`;
+  document.getElementById('stepCount').textContent = `${(d.steps || 0).toLocaleString()} STEPS`;
+  const thS = d.think_specialists || 0, ouS = d.out_specialists || 0;
+  document.getElementById('stThink').textContent = thS.toLocaleString();
+  document.getElementById('stOut').textContent = ouS.toLocaleString();
+  document.getElementById('stBal').textContent = Math.max(0, act - thS - ouS).toLocaleString();
+
+  const ph = d.phase || 'idle';
+  document.getElementById('beacon').className = 'beacon ' + ph;
+  document.getElementById('phaseBadge').textContent = S.sim ? 'DEMO SIM' : (ph === 'idle' ? 'LIVE' : ph.toUpperCase());
+
+  if (S.pinnedIdx >= 0) updateMicroscope(S.pinnedIdx);
+  else if (S.hoverIdx >= 0) updateMicroscope(S.hoverIdx);
+  else if (act > 0) pickAutoSpotlight();
+}
+
+function pickAutoSpotlight() {
+  let bestI = -1, bestP = -1;
+  const lStart = S.layerFilter >= 0 ? S.layerFilter : 0;
+  const lEnd = S.layerFilter >= 0 ? S.layerFilter + 1 : LAYERS;
+  for (let l = lStart; l < lEnd; l++) {
+    for (let e = 0; e < EXPERTS; e++) {
+      const i = l * EXPERTS + e;
+      if (S.pct[i] > bestP) { bestP = S.pct[i]; bestI = i; }
+    }
+  }
+  if (bestI >= 0) { S.autoIdx = bestI; updateMicroscope(bestI); }
+}
+
+function connectStream() {
+  if (S.es) { S.es.close(); S.es = null; }
+  if (S.sim || S.snap) return;
+  const es = new EventSource('/api/telem/stream3d');
+  S.es = es;
+  es.onmessage = (ev) => {
+    if (S.sim) return;
+    try { ingestCloud(JSON.parse(ev.data)); } catch (e) {}
+  };
+}
+
+// ================= Controls =================
+async function setMode(m) {
+  S.sim = false; document.getElementById('btnSim').classList.remove('sim-on');
+  try {
+    const r = await fetch('/api/telem/mode', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({mode: m})});
+    const d = await r.json(); if (typeof d.mode === 'number') S.mode = d.mode;
+  } catch (e) { S.mode = m; }
+  syncModeButtons(); connectStream();
+}
+function syncModeButtons() {
+  document.getElementById('m0').className = S.mode === 0 ? 'active off-mode' : '';
+  document.getElementById('m1').className = S.mode === 1 ? 'active fast-mode' : '';
+  document.getElementById('m2').className = S.mode === 2 ? 'active full-mode' : '';
+}
+function setXScale(sc) {
+  S.xScale = sc;
+  document.getElementById('xs-log').classList.toggle('active', sc === 'log');
+  document.getElementById('xs-lin').classList.toggle('active', sc === 'lin');
+  document.getElementById('axXMax').textContent = sc === 'log' ? '(0–100% log)' : `(0–${Math.round(S.maxPct)}%)`;
+  rebuildGeometry();
+}
+function setColorMode(cm) {
+  S.colorMode = cm;
+  ['phase','depth','res'].forEach(k => document.getElementById('cm-' + k).classList.toggle('active', k === cm));
+  const bar = document.getElementById('lgBar'), title = document.getElementById('lgTitle'), lbl = document.getElementById('lgLabels');
+  if (cm === 'phase') {
+    title.textContent = 'PHASE SPECIALIZATION (RATE-NORMALIZED)';
+    bar.style.background = 'linear-gradient(90deg, #06b6d4, #64748b, #f59e0b, #fef08a)';
+    lbl.innerHTML = '<span style="color:#67e8f9">100% OUT</span><span>1:1 BALANCED</span><span style="color:#fde68a">100% THINK</span>';
+  } else if (cm === 'depth') {
+    title.textContent = 'LAYER DEPTH SPECTRUM (L00 → L39)';
+    bar.style.background = 'linear-gradient(90deg, #38bdf8, #818cf8, #c084fc, #fb7185, #fbbf24)';
+    lbl.innerHTML = '<span>L00 EMBED</span><span>L20 MID</span><span>L39 HEAD</span>';
+  } else {
+    title.textContent = 'MEMORY RESIDENCY (RTX 3090 Ti)';
+    bar.style.background = 'linear-gradient(90deg, #10b981 0% 33%, #22d3ee 33% 66%, #f43f5e 66% 100%)';
+    lbl.innerHTML = '<span style="color:#6ee7b7">VRAM PIN</span><span style="color:#67e8f9">VRAM CACHE</span><span style="color:#fda4af">HOST RAM</span>';
+  }
+  rebuildGeometry();
+}
+function togglePlanes() { S.showPlanes = !S.showPlanes; document.getElementById('btnPlanes').classList.toggle('active', S.showPlanes); }
+function togglePath() { S.showPath = !S.showPath; document.getElementById('btnPath').classList.toggle('active', S.showPath); }
+function toggleOrbit() { S.autoOrbit = !S.autoOrbit; document.getElementById('btnOrbit').classList.toggle('active', S.autoOrbit); }
+function setLayerFilter(v) {
+  S.layerFilter = Number(v);
+  document.getElementById('slLayerVal').textContent = S.layerFilter < 0 ? 'ALL' : `L${String(S.layerFilter).padStart(2,'0')}`;
+  rebuildGeometry();
+  if (S.pinnedIdx < 0 && S.hoverIdx < 0) pickAutoSpotlight();
+}
+function setCamPreset(p) {
+  if (S.autoOrbit) toggleOrbit();
+  CAM.ttx = CAM.ttz = 0;
+  const key = p === 'reset' ? 'iso' : p;
+  S.preset = key;
+  ['iso','xy','zy','zx'].forEach(k => document.getElementById('cp-' + k)?.classList.toggle('active', k === key));
+  if (key === 'iso') { CAM.tyaw = -0.64; CAM.tpitch = 0.29; CAM.tdist = 5.65; CAM.tty = -0.05; }
+  else if (key === 'xy') { CAM.tyaw = 0.0; CAM.tpitch = 0.0; CAM.tdist = 5.25; CAM.tty = 0.0; }
+  else if (key === 'zy') { CAM.tyaw = -Math.PI / 2; CAM.tpitch = 0.0; CAM.tdist = 5.55; CAM.tty = 0.0; }
+  else if (key === 'zx') { CAM.tyaw = 0.0; CAM.tpitch = 1.42; CAM.tdist = 6.15; CAM.tty = 0.0; }
+}
+function toggleSim() {
+  S.sim = !S.sim;
+  document.getElementById('btnSim').classList.toggle('sim-on', S.sim);
+  if (S.sim) { if (S.es) { S.es.close(); S.es = null; } buildSimCloud(); }
+  else connectStream();
+}
+
+function buildSimCloud() {
+  let thS = 0, ouS = 0;
+  for (let l = 0; l < LAYERS; l++) {
+    for (let e = 0; e < EXPERTS; e++) {
+      const i = l * EXPERTS + e;
+      // Zipfian power-law usage distribution (realistic MoE)
+      const rank = ((e * 37 + l * 13) % 256) + 1;
+      const pct = Math.min(68, 42 / Math.pow(rank, 0.78) + Math.random() * 1.2);
+      const yb = Math.max(-1, Math.min(1, Math.sin(e * 0.13 + l * 0.25) * 0.72 + (Math.random() - 0.5) * 0.45));
+      S.pct[i] = pct; S.ybias[i] = yb; S.meanW[i] = 0.08 + Math.min(0.32, pct * 0.006);
+      S.hits[i] = Math.max(1, Math.round(pct * 22));
+      S.thRate[i] = (pct / 100) * (1 + yb) * 0.5;
+      S.anRate[i] = (pct / 100) * (1 - yb) * 0.5;
+      S.heat[i] = (rank <= 6) ? (0.4 + Math.random() * 0.6) : 0.0;
+      S.res[i] = rank < 160 ? 2 : (rank < 215 ? 1 : 0);
+      if (yb > 0.25) thS++; else if (yb < -0.25) ouS++;
+    }
+    S.top1E[l] = (l * 17 + 42) & 255; S.top1W[l] = 190;
+  }
+  S.recs = 48000; S.steps = 1200; S.maxPct = 68;
+  rebuildGeometry();
+  document.getElementById('roTps').textContent = '313.7 t/s';
+  document.getElementById('roStep').textContent = '5.42 ms';
+  document.getElementById('roAct').textContent = '10,240 / 10.2k';
+  document.getElementById('stepCount').textContent = '1,200 STEPS';
+  document.getElementById('stThink').textContent = thS.toLocaleString();
+  document.getElementById('stOut').textContent = ouS.toLocaleString();
+  document.getElementById('stBal').textContent = (N_PTS - thS - ouS).toLocaleString();
+  document.getElementById('phaseBadge').textContent = 'DEMO SIM';
+  S.autoIdx = 19 * EXPERTS + 138;
+  updateMicroscope(S.autoIdx);
+}
+
+// ================= Boot =================
+initWebGL();
+function loop() { renderFrame(); requestAnimationFrame(loop); }
+
+(async function boot() {
+  const qp = new URLSearchParams(location.search);
+  S.snap = qp.get('snap') === '1';
+  if (qp.get('xscale')) setXScale(qp.get('xscale'));
+  if (qp.get('color')) setColorMode(qp.get('color'));
+  if (qp.get('preset')) setCamPreset(qp.get('preset'));
+  if (qp.get('layer')) {
+    document.getElementById('slLayer').value = qp.get('layer');
+    setLayerFilter(qp.get('layer'));
+  }
+  if (qp.get('sim') === '1') {
+    toggleSim();
+    renderFrame();
+    if (!S.snap) requestAnimationFrame(loop);
+    return;
+  }
+  try {
+    const r = await fetch('/api/telem/cloud3d');
+    if (r.ok) ingestCloud(await r.json());
+  } catch (e) {}
+  renderFrame();
+  if (!S.snap) {
+    connectStream();
+    requestAnimationFrame(loop);
+  }
+})();
+</script>
+</body>
+</html>

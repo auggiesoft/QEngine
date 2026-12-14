@@ -1,0 +1,1975 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>QWEN4-35B-A3B // Neural Observatory</title>
+<style>
+  :root {
+    --bg: #04060b;
+    --bg-grid: rgba(115, 155, 220, 0.032);
+    --panel: rgba(10, 14, 23, 0.90);
+    --panel-elev: rgba(15, 21, 34, 0.95);
+    --border: rgba(148, 178, 224, 0.13);
+    --border-hi: rgba(148, 178, 224, 0.28);
+    --text: #eaf0fa;
+    --muted: #8496b3;
+    --dim: #4c5d78;
+    --cyan: #22d3ee;
+    --amber: #f59e0b;
+    --magenta: #f43f5e;
+    --emerald: #10b981;
+    --violet: #a855f7;
+    --mono: "JetBrains Mono", "SF Mono", "Fira Code", ui-monospace, Menlo, Consolas, monospace;
+    --sans: "Inter", "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 13px;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    background-image:
+      radial-gradient(ellipse 68% 48% at 18% 0%, rgba(34, 211, 238, 0.07), transparent 65%),
+      radial-gradient(ellipse 58% 45% at 86% 100%, rgba(168, 85, 247, 0.065), transparent 65%),
+      linear-gradient(var(--bg-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 26px 26px, 26px 26px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ---- Top Command Bar ---- */
+  .topbar {
+    height: 54px;
+    flex: 0 0 54px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 12px;
+    background: rgba(6, 9, 16, 0.94);
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(14px);
+    z-index: 20;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex-shrink: 0;
+  }
+
+  .beacon {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--emerald);
+    box-shadow: 0 0 10px var(--emerald);
+    flex-shrink: 0;
+    transition: background 0.25s, box-shadow 0.25s;
+  }
+  .beacon.idle { background: var(--emerald); box-shadow: 0 0 8px rgba(16,185,129,0.55); }
+  .beacon.think { background: var(--amber); box-shadow: 0 0 14px var(--amber); animation: pulse 1.1s infinite; }
+  .beacon.answer { background: var(--cyan); box-shadow: 0 0 14px var(--cyan); animation: pulse 0.85s infinite; }
+  .beacon.prefill { background: var(--violet); box-shadow: 0 0 14px var(--violet); animation: pulse 0.7s infinite; }
+  .beacon.off { background: var(--magenta); box-shadow: 0 0 8px rgba(244,63,94,0.65); }
+
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.32); opacity: 0.7; }
+  }
+
+  .title {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .title span { color: var(--cyan); font-weight: 600; }
+
+  .phase-pill {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    padding: 3px 8px;
+    border-radius: 4px;
+    border: 1px solid rgba(16,185,129,0.32);
+    background: rgba(16,185,129,0.09);
+    color: #6ee7b7;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .phase-pill.think { color: #fde68a; border-color: rgba(245,158,11,0.5); background: rgba(245,158,11,0.14); }
+  .phase-pill.answer { color: #a5f3fc; border-color: rgba(34,211,238,0.5); background: rgba(34,211,238,0.14); }
+  .phase-pill.prefill { color: #e9d5ff; border-color: rgba(168,85,247,0.5); background: rgba(168,85,247,0.14); }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+
+  .vsep {
+    width: 1px;
+    height: 20px;
+    background: rgba(148, 178, 224, 0.16);
+    margin: 0 1px;
+  }
+
+  .seg {
+    display: inline-flex;
+    background: rgba(255,255,255,0.028);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button, .btn {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 4px 6.5px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    white-space: nowrap;
+  }
+  .seg button:hover, .btn:hover { color: var(--text); background: rgba(255,255,255,0.06); }
+  .seg button.active {
+    background: rgba(34, 211, 238, 0.18);
+    color: #cffafe;
+    border-color: rgba(34, 211, 238, 0.44);
+    box-shadow: inset 0 0 12px rgba(34, 211, 238, 0.14), 0 0 8px rgba(34, 211, 238, 0.10);
+  }
+  .seg button.active.fast-mode {
+    background: rgba(16, 185, 129, 0.18);
+    color: #a7f3d0;
+    border-color: rgba(16, 185, 129, 0.48);
+    box-shadow: 0 0 10px rgba(16, 185, 129, 0.15);
+  }
+  .seg button.active.full-mode {
+    background: rgba(245, 158, 11, 0.20);
+    color: #fef08a;
+    border-color: rgba(245, 158, 11, 0.52);
+    box-shadow: 0 0 10px rgba(245, 158, 11, 0.15);
+  }
+  .seg button.active.off-mode {
+    background: rgba(244, 63, 94, 0.18);
+    color: #fecdd3;
+    border-color: rgba(244, 63, 94, 0.48);
+  }
+
+  .btn {
+    border: 1px solid var(--border);
+    background: rgba(255,255,255,0.025);
+  }
+  .btn.active {
+    color: #a5f3fc;
+    border-color: rgba(34,211,238,0.44);
+    background: rgba(34,211,238,0.13);
+  }
+  .btn.sim-on {
+    color: #fef08a;
+    border-color: rgba(245,158,11,0.55);
+    background: rgba(245,158,11,0.16);
+  }
+
+  .readouts {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+  .ro {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    line-height: 1.15;
+  }
+  .ro .k { font-size: 8.5px; letter-spacing: 0.1em; color: var(--dim); text-transform: uppercase; }
+  .ro .v { font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap; }
+  .ro .v.hi { color: var(--cyan); }
+  .ro .v.em { color: var(--emerald); }
+  .ro .v.am { color: var(--amber); }
+
+  /* ---- Main Workspace Grid ---- */
+  .stage {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 400px;
+    gap: 10px;
+    padding: 10px 12px 12px 12px;
+  }
+
+  .left-col {
+    display: grid;
+    grid-template-rows: minmax(0, 1.62fr) minmax(215px, 0.74fr);
+    gap: 10px;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .right-col {
+    display: grid;
+    grid-template-rows: 164px 146px minmax(0, 1fr);
+    gap: 10px;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  }
+
+  .card-hdr {
+    height: 36px;
+    flex: 0 0 36px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 12px;
+    border-bottom: 1px solid rgba(148, 178, 224, 0.10);
+    background: linear-gradient(180deg, rgba(255,255,255,0.025), rgba(255,255,255,0.005));
+  }
+
+  .card-title {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    color: #c2d1e8;
+    text-transform: uppercase;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card-title .dot {
+    width: 6px; height: 6px; border-radius: 2px; flex-shrink: 0;
+    background: var(--cyan);
+    box-shadow: 0 0 8px var(--cyan);
+  }
+  .card-title .sub {
+    font-weight: 500;
+    color: var(--dim);
+    letter-spacing: 0.03em;
+    text-transform: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hdr-meta {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .card-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .canvas-wrap {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+    width: 100%;
+    height: 100%;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* ---- Legend Strip inside Matrix Header ---- */
+  .legend-inline {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .legend-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .swatch {
+    width: 7px; height: 7px; border-radius: 1.5px; display: inline-block;
+  }
+  .swatch.diamond { transform: rotate(45deg); border-radius: 1px; }
+
+  .colorbar-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .colorbar {
+    width: 76px;
+    height: 7px;
+    border-radius: 3px;
+    border: 1px solid rgba(255,255,255,0.16);
+  }
+
+  /* ---- Floating Microscope Tooltip ---- */
+  .tooltip {
+    position: fixed;
+    pointer-events: none;
+    z-index: 90;
+    display: none;
+    min-width: 236px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(6, 10, 18, 0.96);
+    border: 1px solid rgba(34, 211, 238, 0.45);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72), 0 0 22px rgba(34, 211, 238, 0.14);
+    font-family: var(--mono);
+    font-size: 11px;
+    backdrop-filter: blur(12px);
+  }
+  .tooltip .tt-hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 6px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid rgba(148,178,224,0.16);
+    font-weight: 700;
+    color: #fff;
+  }
+  .tooltip .tt-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+  .tooltip .tt-row b { color: var(--text); font-weight: 600; }
+
+  /* ---- Token & Phase Stream Card ---- */
+  .tok-box {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .tok-tape {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 4px;
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+  .tok-chip {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    max-width: 165px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border: 1px solid rgba(148,178,224,0.14);
+    background: rgba(255,255,255,0.03);
+    color: var(--text);
+  }
+  .tok-chip.think {
+    border-color: rgba(245, 158, 11, 0.34);
+    background: rgba(245, 158, 11, 0.09);
+    color: #fde68a;
+  }
+  .tok-chip.answer {
+    border-color: rgba(34, 211, 238, 0.32);
+    background: rgba(34, 211, 238, 0.08);
+    color: #cffafe;
+  }
+  .tok-chip.latest {
+    box-shadow: 0 0 10px rgba(34, 211, 238, 0.25);
+    border-color: rgba(103, 232, 249, 0.65);
+  }
+  .tok-chip .burst {
+    font-size: 9px;
+    font-weight: 700;
+    color: #6ee7b7;
+    opacity: 0.92;
+  }
+
+  .loop-bar-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 9px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(148,178,224,0.10);
+    font-family: var(--mono);
+    font-size: 10px;
+  }
+  .loop-meter {
+    flex: 1 1 auto;
+    height: 6px;
+    border-radius: 3px;
+    background: rgba(255,255,255,0.06);
+    overflow: hidden;
+  }
+  .loop-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 3px;
+    background: linear-gradient(90deg, var(--emerald), var(--amber), var(--magenta));
+    transition: width 0.2s ease;
+  }
+
+  /* ---- Expert Cache Card ---- */
+  .ec-box {
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-family: var(--mono);
+  }
+  .ec-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 7px;
+  }
+  .ec-stat {
+    background: rgba(255,255,255,0.025);
+    border: 1px solid rgba(148,178,224,0.09);
+    border-radius: 6px;
+    padding: 6px 8px;
+  }
+  .ec-stat .k { font-size: 8.5px; color: var(--dim); letter-spacing: 0.08em; text-transform: uppercase; }
+  .ec-stat .v { font-size: 14px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+  .res-bar {
+    height: 10px;
+    border-radius: 5px;
+    overflow: hidden;
+    display: flex;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(148,178,224,0.13);
+  }
+  .res-bar .p { background: linear-gradient(90deg, #059669, #10b981); }
+  .res-bar .c { background: linear-gradient(90deg, #0891b2, #22d3ee); }
+  .res-bar .h { background: linear-gradient(90deg, #be123c, #f43f5e); }
+
+  .res-labels {
+    display: flex;
+    justify-content: space-between;
+    font-size: 9.5px;
+    color: var(--muted);
+  }
+
+  /* ---- Layer Microscope & Leaderboard Card ---- */
+  .insp-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 9px 11px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+    font-family: var(--mono);
+  }
+  .insp-meta {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+  }
+  .mini-kv {
+    background: rgba(255,255,255,0.025);
+    border: 1px solid rgba(148,178,224,0.08);
+    border-radius: 5px;
+    padding: 5px 6px;
+  }
+  .mini-kv .k { font-size: 8px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.07em; }
+  .mini-kv .v { font-size: 11.5px; font-weight: 700; color: var(--text); margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+  /* 4x Hyper-Connection Mini Stream Strip inside Layer Microscope */
+  .hc-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr) 68px;
+    gap: 5px;
+    align-items: center;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: rgba(255,255,255,0.02);
+    border: 1px solid rgba(148,178,224,0.08);
+  }
+  .hc-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .hc-cell .lbl {
+    display: flex;
+    justify-content: space-between;
+    font-size: 8.5px;
+    color: var(--muted);
+  }
+  .hc-track {
+    height: 5px;
+    border-radius: 3px;
+    background: rgba(255,255,255,0.06);
+    overflow: hidden;
+  }
+  .hc-bar { height: 100%; border-radius: 3px; transition: width 0.16s ease; }
+  .steer-pill {
+    text-align: right;
+    padding-left: 6px;
+    border-left: 1px solid rgba(148,178,224,0.12);
+  }
+  .steer-pill .k { font-size: 8px; color: var(--dim); letter-spacing: 0.07em; }
+  .steer-pill .v { font-size: 11px; font-weight: 700; margin-top: 1px; font-variant-numeric: tabular-nums; }
+
+  .exp-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .exp-row {
+    display: grid;
+    grid-template-columns: 54px 1fr 44px 52px;
+    align-items: center;
+    gap: 8px;
+    font-size: 10.5px;
+    cursor: pointer;
+    padding: 3px 4px;
+    border-radius: 4px;
+    transition: background 0.12s;
+  }
+  .exp-row:hover { background: rgba(255,255,255,0.055); }
+  .exp-id { font-weight: 700; color: var(--text); }
+  .exp-track {
+    height: 8px;
+    border-radius: 4px;
+    background: rgba(255,255,255,0.06);
+    overflow: hidden;
+  }
+  .exp-fill {
+    height: 100%;
+    border-radius: 4px;
+    transition: width 0.14s ease;
+  }
+  .exp-fill.res-2 { background: linear-gradient(90deg, #059669, #34d399); }
+  .exp-fill.res-1 { background: linear-gradient(90deg, #0891b2, #22d3ee); }
+  .exp-fill.res-0 { background: linear-gradient(90deg, #be123c, #fb7185); }
+  .exp-wt { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .res-tag {
+    font-size: 9px;
+    text-align: center;
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .res-tag.res-2 { color: #6ee7b7; background: rgba(16,185,129,0.14); border: 1px solid rgba(16,185,129,0.3); }
+  .res-tag.res-1 { color: #67e8f9; background: rgba(34,211,238,0.14); border: 1px solid rgba(34,211,238,0.3); }
+  .res-tag.res-0 { color: #fda4af; background: rgba(244,63,94,0.16); border: 1px solid rgba(244,63,94,0.35); }
+
+  /* ---- Banner when Telemetry Mode is OFF ---- */
+  .off-banner {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(4, 6, 11, 0.76);
+    backdrop-filter: blur(5px);
+    z-index: 15;
+    flex-direction: column;
+    gap: 10px;
+    text-align: center;
+    font-family: var(--mono);
+  }
+  .off-banner.show { display: flex; }
+  .off-banner .ob-title { font-size: 14px; font-weight: 700; color: #fff; letter-spacing: 0.07em; }
+  .off-banner .ob-sub { font-size: 11.5px; color: var(--muted); max-width: 420px; line-height: 1.55; }
+  .ob-actions { display: flex; gap: 9px; margin-top: 4px; }
+  .ob-btn {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 7px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    border: 1px solid rgba(16,185,129,0.55);
+    background: rgba(16,185,129,0.18);
+    color: #a7f3d0;
+    transition: all 0.15s;
+  }
+  .ob-btn:hover { background: rgba(16,185,129,0.28); transform: translateY(-1px); }
+  .ob-btn.secondary {
+    border-color: rgba(245,158,11,0.48);
+    background: rgba(245,158,11,0.14);
+    color: #fde68a;
+  }
+
+  .link-dash {
+    color: var(--muted);
+    text-decoration: none;
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    border: 1px solid var(--border);
+    padding: 4px 8px;
+    border-radius: 5px;
+    transition: all 0.14s;
+    white-space: nowrap;
+  }
+  .link-dash:hover { color: var(--text); border-color: var(--border-hi); }
+
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-thumb { background: rgba(148,178,224,0.22); border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div id="beacon" class="beacon idle"></div>
+    <div class="title">QWEN4-35B-A3B <span>// NEURAL OBSERVATORY</span></div>
+    <div id="phasePill" class="phase-pill">LIVE</div>
+    <a class="link-dash" href="/viz3d" style="color:#c084fc;border-color:rgba(168,85,247,0.45);background:rgba(168,85,247,0.12)" title="Open 3D Expert Manifold">3D MANIFOLD</a>
+    <a class="link-dash" href="/" title="Back to QEngine Server Dashboard">SERVER</a>
+  </div>
+
+  <div class="controls">
+    <div class="seg" title="GPU Telemetry Mode (runtime toggleable, CUDA-Graph safe)">
+      <button id="m0" onclick="setMode(0)">OFF 0%</button>
+      <button id="m1" onclick="setMode(1)">FAST −0.4%</button>
+      <button id="m2" onclick="setMode(2)">FULL −1.8%</button>
+    </div>
+
+    <div class="vsep"></div>
+
+    <div class="seg" title="40x256 Expert Matrix View">
+      <button id="v-heat" class="active" onclick="setView('heat')">SPARKS</button>
+      <button id="v-cum" onclick="setView('cum')">CUMULATIVE</button>
+      <button id="v-diff" onclick="setView('diff')">THINK vs OUT</button>
+      <button id="v-cold" onclick="setView('cold')">COLD MISSES</button>
+    </div>
+
+    <div class="seg" title="Colormap Palette">
+      <button id="p-magma" class="active" onclick="setPalette('magma')">MAGMA</button>
+      <button id="p-phosphor" onclick="setPalette('phosphor')">CRT</button>
+      <button id="p-ice" onclick="setPalette('ice')">ICE</button>
+    </div>
+
+    <div class="vsep"></div>
+
+    <button id="btnRes" class="btn active" onclick="toggleRes()" title="Overlay VRAM vs Host-RAM Expert Residency">RES</button>
+    <button id="btnFlow" class="btn active" onclick="toggleFlow()" title="Trace Top-1 Neural Routing Spine across 40 Layers">FLOW</button>
+    <button id="btnPause" class="btn" onclick="togglePause()" title="Freeze / Resume Visuals">PAUSE</button>
+    <button class="btn" onclick="resetStats()" title="Reset Cumulative Session Counters">RESET</button>
+    <button id="btnSim" class="btn" onclick="toggleSim()" title="Toggle Synthetic Demo Stream">SIM</button>
+  </div>
+
+  <div class="readouts">
+    <div class="ro"><span class="k">Decode</span><span id="roTps" class="v hi">0.0 t/s</span></div>
+    <div class="ro"><span class="k">GPU Step</span><span id="roStep" class="v">0.00 ms</span></div>
+    <div class="ro"><span class="k">DFlash2</span><span id="roAcc" class="v em">0.00×</span></div>
+    <div class="ro"><span class="k">VRAM Hit</span><span id="roHit" class="v am">100%</span></div>
+    <div class="ro"><span class="k">RTX 3090 Ti</span><span id="roGpu" class="v">-- W</span></div>
+  </div>
+</header>
+
+<main class="stage">
+  <section class="left-col">
+    <!-- Hero 1: 40 x 256 Expert Routing Matrix -->
+    <div class="card">
+      <div class="card-hdr">
+        <div class="card-title">
+          <span class="dot"></span>
+          MOE EXPERT MATRIX <span class="sub">40 Layers × 256 Experts (10,240 total · Top-8 active · Right bar: Entropy)</span>
+        </div>
+        <div class="legend-inline">
+          <span class="legend-chip"><span class="swatch diamond" style="background:#f59e0b"></span>Full Attn (10)</span>
+          <span class="legend-chip"><span class="swatch" style="background:#22d3ee"></span>PLE/Engram (L01)</span>
+          <span class="legend-chip"><span class="swatch" style="background:#f43f5e"></span>Cold Miss</span>
+          <span class="colorbar-wrap">
+            <span id="cbLo">0</span>
+            <canvas id="cbCanvas" class="colorbar" width="76" height="7"></canvas>
+            <span id="cbHi">HOT</span>
+          </span>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="canvas-wrap">
+          <canvas id="matrixCanvas"></canvas>
+        </div>
+        <div id="offBanner" class="off-banner">
+          <div class="ob-title">GPU TELEMETRY IS CURRENTLY OFF (0.00% OVERHEAD)</div>
+          <div class="ob-sub">Enable FAST mode (fused into k_route_f: routing, weights, cache residency, entropy &amp; GPU timers at −0.36% impact) or FULL mode (+4-stream Hyper-Connection norms &amp; refusal steering probe at −1.79%) live without restarting.</div>
+          <div class="ob-actions">
+            <button class="ob-btn" onclick="setMode(1)">ENABLE FAST MODE (−0.4%)</button>
+            <button class="ob-btn secondary" onclick="setMode(2)">ENABLE FULL MODE (−1.8%)</button>
+            <button class="ob-btn secondary" onclick="toggleSim()">PREVIEW SIM</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Hero 2: Synchronized 40-Layer + MTP Architectural Depth Observatory -->
+    <div class="card">
+      <div class="card-hdr">
+        <div class="card-title">
+          <span class="dot" style="background:var(--amber);box-shadow:0 0 8px var(--amber)"></span>
+          LAYER DEPTH OBSERVATORY <span id="depthSub" class="sub">GPU %globaltimer µs · Router Entropy · Shared Expert Gate (40 Layers + MTP)</span>
+        </div>
+        <div class="seg">
+          <button id="dt-depth" class="active" onclick="setDepthTab('depth')">DEPTH PROFILE</button>
+          <button id="dt-hc" onclick="setDepthTab('hc')">4× HYPER-CONN</button>
+          <button id="dt-steer" onclick="setDepthTab('steer')">STEERING PROBE</button>
+          <button id="dt-radar" onclick="setDepthTab('radar')">TEMPORAL RADAR</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="canvas-wrap">
+          <canvas id="depthCanvas"></canvas>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Right Inspector Rail -->
+  <aside class="right-col">
+    <!-- Card 1: Token & Phase Tape + Loop Radar -->
+    <div class="card">
+      <div class="card-hdr">
+        <div class="card-title">
+          <span class="dot" style="background:var(--violet);box-shadow:0 0 8px var(--violet)"></span>
+          LIVE TOKEN &amp; PHASE STREAM
+        </div>
+        <span id="phaseRatio" class="hdr-meta">THINK 0 · OUT 0</span>
+      </div>
+      <div class="tok-box">
+        <div id="tokTape" class="tok-tape">
+          <span style="color:var(--dim);font-size:11px">Waiting for live generation…</span>
+        </div>
+        <div class="loop-bar-row">
+          <span style="color:var(--muted)">ROUTING LOCK / LOOP</span>
+          <div class="loop-meter"><div id="loopFill" class="loop-fill"></div></div>
+          <span id="loopVal" style="color:var(--emerald);font-weight:700;min-width:44px;text-align:right">0.00</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card 2: Expert Cache & VRAM Residency -->
+    <div class="card">
+      <div class="card-hdr">
+        <div class="card-title">
+          <span class="dot" style="background:var(--emerald);box-shadow:0 0 8px var(--emerald)"></span>
+          EXPERT CACHE &amp; PCIE RESIDENCY
+        </div>
+        <span id="ecState" class="hdr-meta" style="color:var(--emerald)">ONLINE</span>
+      </div>
+      <div class="ec-box">
+        <div class="ec-metrics">
+          <div class="ec-stat"><div class="k">Decode Hit</div><div id="ecHit" class="v" style="color:var(--emerald)">--%</div></div>
+          <div class="ec-stat"><div class="k">Miss / Step</div><div id="ecMiss" class="v" style="color:var(--amber)">--</div></div>
+          <div class="ec-stat"><div class="k">Cache Copies</div><div id="ecCopies" class="v" style="color:var(--cyan)">0</div></div>
+        </div>
+        <div class="res-bar">
+          <div id="rbPinned" class="p" style="width:60%"></div>
+          <div id="rbCached" class="c" style="width:40%"></div>
+          <div id="rbCold" class="h" style="width:0%"></div>
+        </div>
+        <div class="res-labels">
+          <span id="rlPinned" style="color:#6ee7b7">Pinned --</span>
+          <span id="rlCached" style="color:#67e8f9">Cached --</span>
+          <span id="rlCold" style="color:#fda4af">Host --</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card 3: Interactive Layer Microscope / Hottest Experts -->
+    <div class="card">
+      <div class="card-hdr">
+        <div class="card-title">
+          <span class="dot"></span>
+          <span id="inspTitle">L03 · FULL-ATTN</span>
+        </div>
+        <div class="seg" style="flex-shrink:0">
+          <button id="it-layer" class="active" onclick="setInspTab('layer')">LAYER TOP-8</button>
+          <button id="it-top" onclick="setInspTab('top')">HOTTEST</button>
+        </div>
+      </div>
+      <div class="insp-body">
+        <div id="inspMeta" class="insp-meta">
+          <div class="mini-kv"><div class="k">Latency</div><div id="imLat" class="v">-- µs</div></div>
+          <div class="mini-kv"><div class="k">Entropy</div><div id="imEnt" class="v">--</div></div>
+          <div class="mini-kv"><div class="k">Sh Gate</div><div id="imSh" class="v">--</div></div>
+          <div class="mini-kv"><div class="k">X Norm</div><div id="imXn" class="v">--</div></div>
+        </div>
+        <div id="hcStrip" class="hc-strip">
+          <div class="hc-cell"><div class="lbl"><span>HC0</span><b id="hcV0" style="color:#22d3ee">--</b></div><div class="hc-track"><div id="hcB0" class="hc-bar" style="width:0%;background:#22d3ee"></div></div></div>
+          <div class="hc-cell"><div class="lbl"><span>HC1</span><b id="hcV1" style="color:#a855f7">--</b></div><div class="hc-track"><div id="hcB1" class="hc-bar" style="width:0%;background:#a855f7"></div></div></div>
+          <div class="hc-cell"><div class="lbl"><span>HC2</span><b id="hcV2" style="color:#f59e0b">--</b></div><div class="hc-track"><div id="hcB2" class="hc-bar" style="width:0%;background:#f59e0b"></div></div></div>
+          <div class="hc-cell"><div class="lbl"><span>HC3</span><b id="hcV3" style="color:#10b981">--</b></div><div class="hc-track"><div id="hcB3" class="hc-bar" style="width:0%;background:#10b981"></div></div></div>
+          <div class="steer-pill"><div class="k">STEER ⟨x,v⟩</div><div id="imSteer" class="v">--</div></div>
+        </div>
+        <div id="expBars" class="exp-bars"></div>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<div id="tooltip" class="tooltip"></div>
+
+<script>
+// ================= State =================
+const LAYERS = 40, EXPERTS = 256;
+const FULL_ATTN = new Set([3,7,11,15,19,23,27,31,35,39]);
+let PLE_LAYER = 1;
+
+const S = {
+  available: true,
+  mode: 1,
+  view: 'heat',
+  palette: 'magma',
+  depthTab: 'depth',
+  inspTab: 'layer',
+  showRes: true,
+  showFlow: true,
+  paused: false,
+  sim: false,
+  snap: false,
+  pinnedLayer: 3,
+  hoverLayer: -1,
+  hoverExpert: -1,
+  spotlight: null,
+  frame: null,
+  matrix: new Uint8Array(LAYERS * EXPERTS),
+  sparks: new Uint8Array(LAYERS * EXPERTS),
+  smoothSparks: new Float32Array(LAYERS * EXPERTS),
+  residency: new Uint8Array(LAYERS * EXPERTS).fill(2),
+  es: null,
+};
+
+// ================= Perceptually Uniform Scientific Colormaps =================
+function buildLut(stops) {
+  const lut = new Uint8Array(256 * 4);
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255;
+    let a = stops[0], b = stops[stops.length - 1];
+    for (let j = 0; j < stops.length - 1; j++) {
+      if (t >= stops[j][0] && t <= stops[j + 1][0]) { a = stops[j]; b = stops[j + 1]; break; }
+    }
+    const f = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 0;
+    lut[i * 4 + 0] = Math.round(a[1] + (b[1] - a[1]) * f);
+    lut[i * 4 + 1] = Math.round(a[2] + (b[2] - a[2]) * f);
+    lut[i * 4 + 2] = Math.round(a[3] + (b[3] - a[3]) * f);
+    lut[i * 4 + 3] = 255;
+  }
+  return lut;
+}
+
+const LUTS = {
+  magma: buildLut([
+    [0.00, 6, 8, 15],
+    [0.14, 20, 14, 48],
+    [0.32, 86, 20, 124],
+    [0.54, 196, 46, 94],
+    [0.74, 248, 120, 32],
+    [0.90, 255, 214, 88],
+    [1.00, 255, 253, 236],
+  ]),
+  phosphor: buildLut([
+    [0.00, 5, 9, 13],
+    [0.18, 7, 38, 44],
+    [0.44, 12, 114, 112],
+    [0.74, 34, 212, 190],
+    [0.92, 152, 252, 232],
+    [1.00, 240, 255, 250],
+  ]),
+  ice: buildLut([
+    [0.00, 6, 9, 17],
+    [0.20, 15, 34, 76],
+    [0.45, 26, 108, 182],
+    [0.72, 244, 63, 94],
+    [0.90, 251, 191, 36],
+    [1.00, 255, 252, 234],
+  ]),
+  diff: buildLut([
+    [0.00, 6, 198, 228],   // Output specialist (electric cyan)
+    [0.26, 12, 90, 128],
+    [0.50, 9, 13, 22],     // Neutral obsidian
+    [0.74, 168, 48, 96],
+    [1.00, 252, 196, 36],  // <think> specialist (solar amber-gold)
+  ]),
+};
+
+function activeLut() { return S.view === 'diff' ? LUTS.diff : LUTS[S.palette]; }
+
+function drawColorbar() {
+  const c = document.getElementById('cbCanvas');
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(c.width, c.height);
+  const lut = activeLut();
+  for (let x = 0; x < c.width; x++) {
+    const idx = Math.floor((x / (c.width - 1)) * 255) * 4;
+    for (let y = 0; y < c.height; y++) {
+      const o = (y * c.width + x) * 4;
+      img.data[o] = lut[idx]; img.data[o+1] = lut[idx+1]; img.data[o+2] = lut[idx+2]; img.data[o+3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  document.getElementById('cbLo').textContent = S.view === 'diff' ? 'OUT' : '0';
+  document.getElementById('cbHi').textContent = S.view === 'diff' ? 'THINK' : 'HOT';
+}
+
+function b64u8(s) {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function fmtK(n) {
+  if (n >= 10000) return (n / 1000).toFixed(1) + 'k';
+  return Number(n || 0).toLocaleString();
+}
+
+// ================= API & SSE =================
+async function fetchInfo() {
+  try {
+    const r = await fetch('/api/telem/info');
+    if (!r.ok) return;
+    const d = await r.json();
+    S.available = !!d.available;
+    S.mode = d.mode || 0;
+    PLE_LAYER = d.ple_layer ?? 1;
+    if (Array.isArray(d.full_attn)) {
+      FULL_ATTN.clear();
+      d.full_attn.forEach((v, i) => { if (v) FULL_ATTN.add(i); });
+    }
+    syncModeButtons();
+  } catch (e) {}
+}
+
+function connectStream() {
+  if (S.es) { S.es.close(); S.es = null; }
+  if (S.sim || S.snap) return;
+  const es = new EventSource(`/api/telem/stream?view=${encodeURIComponent(S.view)}`);
+  S.es = es;
+  es.onmessage = (ev) => {
+    if (S.paused || S.sim) return;
+    try { ingestFrame(JSON.parse(ev.data)); } catch (e) {}
+  };
+}
+
+function ingestFrame(d) {
+  S.frame = d;
+  S.available = d.available !== false;
+  if (typeof d.mode === 'number' && !S.sim) {
+    S.mode = d.mode;
+    syncModeButtons();
+  }
+  if (d.matrix_b64) S.matrix = b64u8(d.matrix_b64);
+  if (d.sparks_b64) S.sparks = b64u8(d.sparks_b64);
+  if (d.residency_b64) S.residency = b64u8(d.residency_b64);
+  updateDom(d);
+  if (S.snap) {
+    for (let i = 0; i < LAYERS * EXPERTS; i++) S.smoothSparks[i] = S.matrix[i];
+    renderMatrix(performance.now());
+    renderDepth();
+  }
+}
+
+// ================= Controls =================
+async function setMode(m) {
+  S.sim = false;
+  document.getElementById('btnSim').classList.remove('sim-on');
+  try {
+    const r = await fetch('/api/telem/mode', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({mode: m}),
+    });
+    const d = await r.json();
+    if (typeof d.mode === 'number') S.mode = d.mode;
+  } catch (e) { S.mode = m; }
+  syncModeButtons();
+  connectStream();
+}
+
+function syncModeButtons() {
+  const m0 = document.getElementById('m0');
+  const m1 = document.getElementById('m1');
+  const m2 = document.getElementById('m2');
+  m0.className = S.mode === 0 ? 'active off-mode' : '';
+  m1.className = S.mode === 1 ? 'active fast-mode' : '';
+  m2.className = S.mode === 2 ? 'active full-mode' : '';
+  const showOff = !S.sim && (S.mode === 0 || !S.available);
+  document.getElementById('offBanner').classList.toggle('show', showOff);
+}
+
+function setView(v) {
+  S.view = v;
+  ['heat','cum','diff','cold'].forEach(k => document.getElementById('v-' + k).classList.toggle('active', k === v));
+  drawColorbar();
+  if (!S.sim && !S.snap) connectStream();
+}
+
+function setPalette(p) {
+  S.palette = p;
+  ['magma','phosphor','ice'].forEach(k => document.getElementById('p-' + k).classList.toggle('active', k === p));
+  drawColorbar();
+}
+
+function setDepthTab(t) {
+  S.depthTab = t;
+  ['depth','hc','steer','radar'].forEach(k => document.getElementById('dt-' + k).classList.toggle('active', k === t));
+  const subs = {
+    depth: 'GPU %globaltimer µs · Router Entropy · Shared Expert Gate (40 Layers + MTP)',
+    hc: '4 Parallel Hyper-Connection Residual Stream L2 Norms (HC-0..HC-3) + MoE Input Norm',
+    steer: 'Live Activation Projection ⟨x, steer_dir⟩ across Layers 0..39 (refusal.gguf)',
+    radar: 'Rolling 80-Step Diagnostics: Step Latency · Routing Jaccard Lock · Entropy',
+  };
+  document.getElementById('depthSub').textContent = subs[t];
+}
+
+function setInspTab(t) {
+  S.inspTab = t;
+  document.getElementById('it-layer').classList.toggle('active', t === 'layer');
+  document.getElementById('it-top').classList.toggle('active', t === 'top');
+  if (S.frame) renderInspector(S.frame);
+}
+
+function toggleRes() { S.showRes = !S.showRes; document.getElementById('btnRes').classList.toggle('active', S.showRes); }
+function toggleFlow() { S.showFlow = !S.showFlow; document.getElementById('btnFlow').classList.toggle('active', S.showFlow); }
+function togglePause() {
+  S.paused = !S.paused;
+  const b = document.getElementById('btnPause');
+  b.classList.toggle('active', S.paused);
+  b.textContent = S.paused ? 'RESUME' : 'PAUSE';
+}
+async function resetStats() {
+  S.matrix.fill(0); S.sparks.fill(0); S.smoothSparks.fill(0);
+  if (!S.sim) { try { await fetch('/api/telem/reset', {method: 'POST'}); } catch (e) {} }
+  else simReset();
+}
+function toggleSim() {
+  S.sim = !S.sim;
+  document.getElementById('btnSim').classList.toggle('sim-on', S.sim);
+  if (S.sim) {
+    if (S.es) { S.es.close(); S.es = null; }
+    document.getElementById('offBanner').classList.remove('show');
+    simInit();
+  } else {
+    syncModeButtons();
+    connectStream();
+  }
+}
+
+// ================= DOM Updates =================
+function updateDom(d) {
+  const ph = d.phase || 'idle';
+  const beacon = document.getElementById('beacon');
+  const pill = document.getElementById('phasePill');
+  beacon.className = 'beacon ' + (S.mode === 0 && !S.sim ? 'off' : ph);
+  pill.className = 'phase-pill ' + ph;
+  pill.textContent = S.sim ? `SIM · ${ph.toUpperCase()}` : (ph === 'idle' && d.recs > 0 ? 'READY' : ph.toUpperCase());
+
+  const rate = d.rate || {};
+  const tps = rate.tok_s_1 || rate.tok_s_10 || rate.tok_s_60 || 0;
+  document.getElementById('roTps').textContent = `${tps.toFixed(1)} t/s`;
+  const sms = d.step_us > 0 ? (d.step_us / 1000) : (rate.step_ms || 0);
+  document.getElementById('roStep').textContent = `${sms.toFixed(2)} ms`;
+  document.getElementById('roAcc').textContent = `${(rate.tokens_per_step || 0).toFixed(2)}×`;
+
+  const ec = d.ec || {};
+  const hitPct = typeof ec.dec_hit_pct === 'number' ? ec.dec_hit_pct : 100;
+  document.getElementById('roHit').textContent = `${hitPct.toFixed(1)}%`;
+
+  const g0 = (d.gpus && d.gpus[0]) || null;
+  document.getElementById('roGpu').textContent = g0 ? `${Math.round(g0.power)}W · ${g0.temp}°C` : '-- W';
+
+  const pc = d.phase_counts || {};
+  document.getElementById('phaseRatio').textContent = `THINK ${fmtK(pc.think||0)} · OUT ${fmtK(pc.answer||0)}`;
+  const tape = document.getElementById('tokTape');
+  const toks = d.tokens || [];
+  if (toks.length > 0) {
+    let html = '';
+    const start = Math.max(0, toks.length - 18);
+    for (let i = start; i < toks.length; i++) {
+      const tk = toks[i];
+      const txt = (tk.text || '').replace(/\n/g, '↵').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const cls = (tk.phase === 'think' ? 'think' : 'answer') + (i === toks.length - 1 ? ' latest' : '');
+      const burst = tk.n > 1 ? `<span class="burst">×${tk.n}</span>` : '';
+      html += `<span class="tok-chip ${cls}">${txt || '·'}${burst}</span>`;
+    }
+    tape.innerHTML = html;
+  }
+
+  const ls = d.loop_score || 0;
+  document.getElementById('loopFill').style.width = Math.min(100, Math.round(ls * 100)) + '%';
+  const lv = document.getElementById('loopVal');
+  lv.textContent = ls.toFixed(2);
+  lv.style.color = ls > 0.72 ? '#fb7185' : (ls > 0.52 ? '#fbbf24' : '#34d399');
+
+  document.getElementById('ecHit').textContent = `${hitPct.toFixed(1)}%`;
+  document.getElementById('ecMiss').textContent = (ec.misses_per_step ?? 0).toFixed(2);
+  document.getElementById('ecCopies').textContent = fmtK(ec.copies ?? 0);
+  document.getElementById('ecState').textContent = ec.enabled ? `SLOTS ${fmtK(ec.live_slots||0)}/${fmtK(ec.slots||0)}` : 'ALL VRAM';
+
+  let nP = 0, nC = 0, nH = 0;
+  const rm = S.residency;
+  for (let i = 0; i < LAYERS * EXPERTS; i++) {
+    if (rm[i] === 2) nP++;
+    else if (rm[i] === 1) nC++;
+    else nH++;
+  }
+  const tot = Math.max(1, nP + nC + nH);
+  document.getElementById('rbPinned').style.width = (100 * nP / tot).toFixed(1) + '%';
+  document.getElementById('rbCached').style.width = (100 * nC / tot).toFixed(1) + '%';
+  document.getElementById('rbCold').style.width = (100 * nH / tot).toFixed(1) + '%';
+  document.getElementById('rlPinned').textContent = `Pinned ${nP.toLocaleString()}`;
+  document.getElementById('rlCached').textContent = `Cached ${nC.toLocaleString()}`;
+  document.getElementById('rlCold').textContent = `Host ${nH.toLocaleString()}`;
+
+  renderInspector(d);
+}
+
+function renderInspector(d) {
+  const L = d.layers || {};
+  const bars = document.getElementById('expBars');
+  const li = S.hoverLayer >= 0 ? Math.min(LAYERS - 1, S.hoverLayer) : S.pinnedLayer;
+  const tag = FULL_ATTN.has(li) ? 'FULL-ATTN' : (li === PLE_LAYER ? 'PLE+GDN' : 'DELTANET');
+
+  if (S.inspTab === 'layer') {
+    document.getElementById('inspTitle').textContent = `L${String(li).padStart(2,'0')} · ${tag}`;
+    document.getElementById('inspMeta').style.display = 'grid';
+    document.getElementById('hcStrip').style.display = 'grid';
+    document.getElementById('imLat').textContent = `${((L.lat_us && L.lat_us[li]) || 0).toFixed(0)} µs`;
+    document.getElementById('imEnt').textContent = ((L.ent && L.ent[li]) || 0).toFixed(3);
+    document.getElementById('imSh').textContent = ((L.sh_gate && L.sh_gate[li]) || 0).toFixed(3);
+    const xn = (L.x_norm && L.x_norm[li]) || 0;
+    document.getElementById('imXn').textContent = xn > 0 ? xn.toFixed(1) : '—';
+
+    // 4x Hyper-Connection stream bars + Steering dot product
+    const hc = (L.hc_norm && L.hc_norm[li]) || [0,0,0,0];
+    const hcMax = Math.max(10, ...hc);
+    for (let s = 0; s < 4; s++) {
+      const v = hc[s] || 0;
+      document.getElementById('hcV' + s).textContent = v > 0 ? v.toFixed(1) : '—';
+      document.getElementById('hcB' + s).style.width = v > 0 ? `${Math.min(100, Math.round(100 * v / hcMax))}%` : '0%';
+    }
+    const sd = (L.steer_dot && L.steer_dot[li]) || 0;
+    const sdEl = document.getElementById('imSteer');
+    sdEl.textContent = sd !== 0 ? (sd >= 0 ? `+${sd.toFixed(2)}` : sd.toFixed(2)) : '—';
+    sdEl.style.color = sd > 0.05 ? '#fb7185' : (sd < -0.05 ? '#67e8f9' : 'var(--muted)');
+
+    const picks = (L.picks && L.picks[li]) || [];
+    const wts = (L.wts && L.wts[li]) || [];
+    const res = (L.res && L.res[li]) || [];
+    const rnames = ['HOST', 'CACHE', 'VRAM', 'PEER'];
+    let html = '';
+    for (let k = 0; k < Math.min(8, picks.length); k++) {
+      const e = picks[k];
+      const w = (wts[k] || 0) / 255;
+      const rc = res[k] ?? 2;
+      const pct = Math.min(100, Math.round(w * 280));
+      html += `
+        <div class="exp-row" onclick="spotlightExpert(${li},${e})">
+          <span class="exp-id">E${String(e).padStart(3,'0')}</span>
+          <div class="exp-track"><div class="exp-fill res-${rc}" style="width:${pct}%"></div></div>
+          <span class="exp-wt">${(w * 100).toFixed(1)}%</span>
+          <span class="res-tag res-${rc}">${rnames[rc] || 'VRAM'}</span>
+        </div>`;
+    }
+    bars.innerHTML = html;
+  } else {
+    document.getElementById('inspTitle').textContent = 'HOTTEST EXPERTS';
+    document.getElementById('inspMeta').style.display = 'none';
+    document.getElementById('hcStrip').style.display = 'none';
+    const top = d.top_experts || [];
+    const mx = top.length ? Math.max(1, top[0].hits) : 1;
+    const rnames = ['HOST', 'CACHE', 'VRAM', 'PEER'];
+    let html = '';
+    for (const x of top) {
+      const pct = Math.round(100 * x.hits / mx);
+      html += `
+        <div class="exp-row" onclick="spotlightExpert(${x.l},${x.e})">
+          <span class="exp-id">L${String(x.l).padStart(2,'0')}·${x.e}</span>
+          <div class="exp-track"><div class="exp-fill res-${x.res}" style="width:${pct}%"></div></div>
+          <span class="exp-wt">${x.hits}</span>
+          <span class="res-tag res-${x.res}">${rnames[x.res] || 'VRAM'}</span>
+        </div>`;
+    }
+    bars.innerHTML = html || '<div style="color:var(--dim);padding:12px 0">No routing records captured yet.</div>';
+  }
+}
+
+function spotlightExpert(l, e) {
+  S.pinnedLayer = l;
+  S.spotlight = {l, e, until: performance.now() + 2600};
+}
+
+// ================= Canvas 1: 40 x 256 MoE Matrix + Integrated Entropy Margin =================
+const matCanvas = document.getElementById('matrixCanvas');
+const matCtx = matCanvas.getContext('2d');
+const offCanvas = document.createElement('canvas');
+offCanvas.width = EXPERTS;
+offCanvas.height = LAYERS;
+const offCtx = offCanvas.getContext('2d');
+const offImg = offCtx.createImageData(EXPERTS, LAYERS);
+
+const PAD_L = 54, PAD_R = 36, PAD_T = 18, PAD_B = 22;
+let matRect = {x: 0, y: 0, w: 1, h: 1};
+
+function renderMatrix(now) {
+  const dpr = window.devicePixelRatio || 1;
+  const cw = matCanvas.clientWidth, ch = matCanvas.clientHeight;
+  if (cw <= 0 || ch <= 0) return;
+  if (matCanvas.width !== Math.floor(cw * dpr) || matCanvas.height !== Math.floor(ch * dpr)) {
+    matCanvas.width = Math.floor(cw * dpr);
+    matCanvas.height = Math.floor(ch * dpr);
+  }
+  const ctx = matCtx;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cw, ch);
+
+  const gx = PAD_L, gy = PAD_T;
+  const gw = Math.max(10, cw - PAD_L - PAD_R);
+  const gh = Math.max(10, ch - PAD_T - PAD_B);
+  matRect = {x: gx, y: gy, w: gw, h: gh};
+
+  const lut = activeLut();
+  const data = offImg.data;
+  const mat = S.matrix;
+  const spk = S.sparks;
+  const sm = S.smoothSparks;
+  const res = S.residency;
+  const isSparkView = S.view === 'heat';
+
+  for (let i = 0; i < LAYERS * EXPERTS; i++) {
+    const tgt = mat[i];
+    if (isSparkView && !S.snap) {
+      sm[i] = tgt > sm[i] ? (sm[i] * 0.35 + tgt * 0.65) : (sm[i] * 0.87 + tgt * 0.13);
+    } else {
+      sm[i] = tgt;
+    }
+    const v = Math.max(0, Math.min(255, Math.round(sm[i])));
+    let r = lut[v * 4], g = lut[v * 4 + 1], b = lut[v * 4 + 2];
+
+    // Whisper-subtle residency floor so hot sparks POP with dramatic contrast
+    if (S.showRes && v < 36) {
+      const rc = res[i];
+      if (rc === 0) { r = Math.min(255, r + 14); g = Math.min(255, g + 2); b = Math.min(255, b + 9); }
+      else if (rc === 1) { g = Math.min(255, g + 8); b = Math.min(255, b + 12); }
+    }
+    if (!isSparkView && spk[i] > 50) {
+      const k = (spk[i] - 50) / 205;
+      r = Math.min(255, Math.round(r + (255 - r) * k * 0.58));
+      g = Math.min(255, Math.round(g + (255 - g) * k * 0.58));
+      b = Math.min(255, Math.round(b + (255 - b) * k * 0.58));
+    }
+    const o = i * 4;
+    data[o] = r; data[o+1] = g; data[o+2] = b; data[o+3] = 255;
+  }
+  offCtx.putImageData(offImg, 0, 0);
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(offCanvas, gx, gy, gw, gh);
+  ctx.imageSmoothingEnabled = true;
+
+  const cellW = gw / EXPERTS;
+  const cellH = gh / LAYERS;
+
+  // Whisper-thin architectural row tint for the 10 Full-Attention layers & L01 PLE
+  for (let l = 0; l < LAYERS; l++) {
+    const ry = gy + l * cellH;
+    if (FULL_ATTN.has(l)) {
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.05)';
+      ctx.fillRect(gx, ry, gw, cellH);
+    } else if (l === PLE_LAYER) {
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.055)';
+      ctx.fillRect(gx, ry, gw, cellH);
+    }
+  }
+
+  // Macro-block 4-layer cadence dividers (3x DeltaNet + 1x Full Attention)
+  ctx.strokeStyle = 'rgba(148, 178, 224, 0.16)';
+  ctx.lineWidth = 1;
+  for (let l = 4; l < LAYERS; l += 4) {
+    const y = Math.round(gy + l * cellH) + 0.5;
+    ctx.beginPath(); ctx.moveTo(gx, y); ctx.lineTo(gx + gw, y); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(148, 178, 224, 0.07)';
+  for (let e = 32; e < EXPERTS; e += 32) {
+    const x = Math.round(gx + e * cellW) + 0.5;
+    ctx.beginPath(); ctx.moveTo(x, gy); ctx.lineTo(x, gy + gh); ctx.stroke();
+  }
+
+  ctx.strokeStyle = 'rgba(148, 178, 224, 0.28)';
+  ctx.strokeRect(gx - 0.5, gy - 0.5, gw + 1, gh + 1);
+
+  // Left Architectural Rail
+  ctx.font = '600 9.5px "JetBrains Mono", monospace';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (let l = 0; l < LAYERS; l++) {
+    const cy = gy + (l + 0.5) * cellH;
+    const isFull = FULL_ATTN.has(l);
+    const isPle = l === PLE_LAYER;
+    const isPin = l === S.pinnedLayer || l === S.hoverLayer;
+    if (l % 2 === 0 || isFull || isPle || isPin) {
+      ctx.fillStyle = isPin ? '#ffffff' : (isFull ? '#fbbf24' : (isPle ? '#22d3ee' : 'rgba(148,178,224,0.56)'));
+      ctx.fillText(`L${String(l).padStart(2,'0')}`, gx - 15, cy);
+    }
+    if (isFull) {
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.moveTo(gx - 7.5, cy - 3.3); ctx.lineTo(gx - 4.2, cy);
+      ctx.lineTo(gx - 7.5, cy + 3.3); ctx.lineTo(gx - 10.8, cy);
+      ctx.closePath(); ctx.fill();
+    } else if (isPle) {
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(gx - 10.5, cy - 2.8, 5.8, 5.6);
+    }
+  }
+
+  // Right Integrated Entropy Margin Bar (aligned 1:1 with each of the 40 layers!)
+  const L = S.frame && S.frame.layers;
+  const rx0 = gx + gw + 6;
+  const rMaxW = PAD_R - 12;
+  ctx.fillStyle = 'rgba(148,178,224,0.45)';
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.font = '600 8.5px "JetBrains Mono", monospace';
+  ctx.fillText('ENT', rx0, 4);
+  if (L && L.ent && L.ent.length >= LAYERS) {
+    for (let l = 0; l < LAYERS; l++) {
+      const eVal = Math.max(0, Math.min(1, L.ent[l] || 0));
+      const ry = gy + l * cellH + 1.5;
+      const rh = Math.max(2, cellH - 3);
+      ctx.fillStyle = 'rgba(255,255,255,0.05)';
+      ctx.fillRect(rx0, ry, rMaxW, rh);
+      ctx.fillStyle = eVal < 0.55 ? '#f43f5e' : (eVal < 0.78 ? '#f59e0b' : '#10b981');
+      ctx.fillRect(rx0, ry, eVal * rMaxW, rh);
+    }
+  }
+
+  // Bottom & Top Expert Axis Ticks
+  ctx.font = '600 9.5px "JetBrains Mono", monospace';
+  ctx.fillStyle = 'rgba(148,178,224,0.56)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  for (let e = 0; e <= EXPERTS; e += 32) {
+    const x = gx + (e === EXPERTS ? gw - 1 : e * cellW);
+    ctx.fillText(e === EXPERTS ? '255' : String(e), x, gy + gh + 5);
+  }
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(148,178,224,0.45)';
+  ctx.fillText('EXPERT INDEX (0..255)', gx, 4);
+
+  // Smooth Cubic Bézier Synaptic Flow Spine + Luminous Active Pearls
+  if (L && L.picks && L.picks.length >= LAYERS) {
+    if (S.showFlow && S.frame.recs > 0) {
+      ctx.save();
+      const pts = [];
+      for (let l = 0; l < LAYERS; l++) {
+        const pk = L.picks[l], wt = L.wts[l];
+        if (!pk || !wt || wt[0] === 0) continue;
+        pts.push({x: gx + (pk[0] + 0.5) * cellW, y: gy + (l + 0.5) * cellH, l, w: wt[0] / 255});
+      }
+      if (pts.length > 1) {
+        const buildPath = () => {
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) {
+            const p0 = pts[i - 1], p1 = pts[i];
+            const midY = (p0.y + p1.y) * 0.5;
+            ctx.bezierCurveTo(p0.x, midY, p1.x, midY, p1.x, p1.y);
+          }
+        };
+        const alpha = isSparkView ? 0.78 : 0.44;
+        // Subtle dark halo under-casing so flow line stays crisp over bright heatmaps
+        ctx.strokeStyle = `rgba(4, 6, 11, ${alpha * 0.85})`;
+        ctx.lineWidth = 3.2;
+        buildPath(); ctx.stroke();
+
+        const grad = ctx.createLinearGradient(0, gy, 0, gy + gh);
+        grad.addColorStop(0.0, `rgba(34, 211, 238, ${alpha})`);
+        grad.addColorStop(0.5, `rgba(192, 132, 252, ${alpha})`);
+        grad.addColorStop(1.0, `rgba(251, 191, 36, ${alpha})`);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 1.4;
+        ctx.shadowColor = 'rgba(34, 211, 238, 0.55)';
+        ctx.shadowBlur = 7;
+        buildPath(); ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        for (const p of pts) {
+          ctx.fillStyle = 'rgba(4, 6, 11, 0.75)';
+          ctx.beginPath(); ctx.arc(p.x, p.y, 2.6 + p.w * 2.0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = FULL_ATTN.has(p.l) ? '#fef08a' : '#e0f2fe';
+          ctx.beginPath(); ctx.arc(p.x, p.y, 1.7 + p.w * 1.9, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    if (S.showRes) {
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.90)';
+      ctx.lineWidth = 1.3;
+      for (let l = 0; l < LAYERS; l++) {
+        const pk = L.picks[l], rs = L.res[l], wt = L.wts[l];
+        if (!pk || !rs || !wt) continue;
+        for (let k = 0; k < 8; k++) {
+          if (wt[k] > 0 && rs[k] === 0) {
+            ctx.strokeRect(gx + pk[k] * cellW - 0.5, gy + l * cellH - 0.5, Math.max(3, cellW) + 1, Math.max(3, cellH) + 1);
+          }
+        }
+      }
+    }
+  }
+
+  // Pinned layer band
+  if (S.pinnedLayer >= 0 && S.pinnedLayer < LAYERS) {
+    const py = gy + S.pinnedLayer * cellH;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.40)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(gx, py, gw, cellH);
+  }
+
+  // Hover crosshair (also responds to bottom Depth Observatory hover!)
+  if (S.hoverLayer >= 0 && S.hoverLayer < LAYERS) {
+    const hy = gy + (S.hoverLayer + 0.5) * cellH;
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(gx, gy + S.hoverLayer * cellH, gw, cellH);
+    if (S.hoverExpert >= 0) {
+      const hx = gx + (S.hoverExpert + 0.5) * cellW;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(hx, gy); ctx.lineTo(hx, gy + gh);
+      ctx.moveTo(gx, hy); ctx.lineTo(gx + gw, hy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(gx + S.hoverExpert * cellW - 1, gy + S.hoverLayer * cellH - 1, cellW + 2, cellH + 2);
+    }
+  }
+
+  // Spotlight pulse
+  if (S.spotlight && now < S.spotlight.until) {
+    const rem = (S.spotlight.until - now) / 2600;
+    const sx = gx + (S.spotlight.e + 0.5) * cellW;
+    const sy = gy + (S.spotlight.l + 0.5) * cellH;
+    const rad = 6 + (1 - (rem % 0.33) * 3) * 15;
+    ctx.strokeStyle = `rgba(34, 211, 238, ${Math.min(1, rem * 1.4)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sx, sy, rad, 0, Math.PI * 2); ctx.stroke();
+  }
+}
+
+// Matrix Mouse Interaction
+matCanvas.addEventListener('mousemove', (ev) => {
+  const r = matCanvas.getBoundingClientRect();
+  const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  const {x, y, w, h} = matRect;
+  const tt = document.getElementById('tooltip');
+  if (mx >= x && mx <= x + w && my >= y && my <= y + h) {
+    const e = Math.max(0, Math.min(EXPERTS - 1, Math.floor(((mx - x) / w) * EXPERTS)));
+    const l = Math.max(0, Math.min(LAYERS - 1, Math.floor(((my - y) / h) * LAYERS)));
+    S.hoverLayer = l; S.hoverExpert = e;
+    const idx = l * EXPERTS + e;
+    const rc = S.residency[idx];
+    const rLabel = rc === 2 ? 'VRAM Pinned' : (rc === 1 ? 'VRAM Cached' : 'Host RAM (Cold)');
+    const rCol = rc === 2 ? '#6ee7b7' : (rc === 1 ? '#67e8f9' : '#fda4af');
+    const lType = FULL_ATTN.has(l) ? 'Full Attn + Sparse Idx' : (l === PLE_LAYER ? 'PLE/Engram + DeltaNet' : 'Gated DeltaNet');
+    const val = S.matrix[idx], spk = S.sparks[idx];
+    let curW = '—';
+    const L = S.frame && S.frame.layers;
+    if (L && L.picks && L.picks[l]) {
+      const k = L.picks[l].indexOf(e);
+      if (k >= 0 && L.wts[l][k] > 0) curW = `${((L.wts[l][k] / 255) * 100).toFixed(1)}% (rank #${k+1})`;
+    }
+    tt.innerHTML = `
+      <div class="tt-hdr"><span>L${String(l).padStart(2,'0')} · Expert #${e}</span><span style="color:${rCol};font-size:10px">${rLabel}</span></div>
+      <div class="tt-row"><span>Block Type</span><b>${lType}</b></div>
+      <div class="tt-row"><span>Current Weight</span><b>${curW}</b></div>
+      <div class="tt-row"><span>Live Spark</span><b>${Math.round(spk / 2.55)}%</b></div>
+      <div class="tt-row"><span>Matrix Value</span><b>${val} / 255</b></div>
+      <div class="tt-row" style="color:var(--dim);font-size:9.5px;margin-top:3px"><span>Click to pin Layer L${String(l).padStart(2,'0')}</span></div>`;
+    tt.style.display = 'block';
+    const tx = ev.clientX + 16 + 240 > window.innerWidth ? ev.clientX - 250 : ev.clientX + 16;
+    const ty = ev.clientY + 14 + 145 > window.innerHeight ? ev.clientY - 150 : ev.clientY + 14;
+    tt.style.left = tx + 'px';
+    tt.style.top = ty + 'px';
+    if (S.frame && S.inspTab === 'layer') renderInspector(S.frame);
+  } else {
+    S.hoverLayer = -1; S.hoverExpert = -1;
+    tt.style.display = 'none';
+  }
+});
+matCanvas.addEventListener('mouseleave', () => {
+  S.hoverLayer = -1; S.hoverExpert = -1;
+  document.getElementById('tooltip').style.display = 'none';
+  if (S.frame && S.inspTab === 'layer') renderInspector(S.frame);
+});
+matCanvas.addEventListener('click', () => {
+  if (S.hoverLayer >= 0) {
+    S.pinnedLayer = S.hoverLayer;
+    if (S.frame) renderInspector(S.frame);
+  }
+});
+
+// ================= Canvas 2: Layer Depth Observatory (with Glow Fills + Bidirectional Hover!) =================
+const depCanvas = document.getElementById('depthCanvas');
+const depCtx = depCanvas.getContext('2d');
+let depGeom = {padL: 54, gw: 1, n: 41};
+
+depCanvas.addEventListener('mousemove', (ev) => {
+  if (S.depthTab === 'radar') return;
+  const r = depCanvas.getBoundingClientRect();
+  const mx = ev.clientX - r.left;
+  if (mx >= depGeom.padL && mx <= depGeom.padL + depGeom.gw) {
+    const li = Math.max(0, Math.min(LAYERS - 1, Math.floor(((mx - depGeom.padL) / depGeom.gw) * depGeom.n)));
+    S.hoverLayer = li; S.hoverExpert = -1;
+    if (S.frame && S.inspTab === 'layer') renderInspector(S.frame);
+  }
+});
+depCanvas.addEventListener('mouseleave', () => { S.hoverLayer = -1; if (S.frame && S.inspTab === 'layer') renderInspector(S.frame); });
+depCanvas.addEventListener('click', () => { if (S.hoverLayer >= 0) { S.pinnedLayer = S.hoverLayer; if (S.frame) renderInspector(S.frame); } });
+
+function renderDepth() {
+  const dpr = window.devicePixelRatio || 1;
+  const cw = depCanvas.clientWidth, ch = depCanvas.clientHeight;
+  if (cw <= 0 || ch <= 0) return;
+  if (depCanvas.width !== Math.floor(cw * dpr) || depCanvas.height !== Math.floor(ch * dpr)) {
+    depCanvas.width = Math.floor(cw * dpr);
+    depCanvas.height = Math.floor(ch * dpr);
+  }
+  const ctx = depCtx;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cw, ch);
+
+  const d = S.frame;
+  const L = (d && d.layers) || {};
+  const padL = 54, padR = 46, padT = 24, padB = 24;
+  const gw = Math.max(10, cw - padL - padR);
+  const gh = Math.max(10, ch - padT - padB);
+
+  // Subtle horizontal gridlines
+  ctx.strokeStyle = 'rgba(148,178,224,0.085)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = Math.round(padT + (gh * i) / 4) + 0.5;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + gw, y); ctx.stroke();
+  }
+
+  if (S.depthTab === 'depth') {
+    const lat = L.lat_us || new Array(LAYERS + 1).fill(0);
+    const nL = (lat[LAYERS] || 0) > 1 ? (LAYERS + 1) : LAYERS;
+    depGeom = {padL, gw, n: nL};
+    const ent = L.ent || new Array(nL).fill(0);
+    const shg = L.sh_gate || new Array(nL).fill(0);
+    const maxLat = Math.max(120, ...lat.slice(0, nL)) * 1.18;
+    const bw = gw / nL;
+
+    for (let i = 0; i < nL; i++) {
+      const h = (Math.max(0, lat[i] || 0) / maxLat) * gh;
+      const x = padL + i * bw + 2;
+      const w = Math.max(3, bw - 4);
+      const y = padT + gh - h;
+      const isFull = FULL_ATTN.has(i), isPle = i === PLE_LAYER, isMtp = i === LAYERS;
+      const topCol = isMtp ? '#c084fc' : (isFull ? '#fbbf24' : (isPle ? '#34d399' : '#38bdf8'));
+      const g = ctx.createLinearGradient(0, y, 0, padT + gh);
+      g.addColorStop(0, isMtp ? 'rgba(168,85,247,0.72)' : isFull ? 'rgba(245,158,11,0.72)' : isPle ? 'rgba(16,185,129,0.76)' : 'rgba(34,211,238,0.34)');
+      g.addColorStop(1, isMtp ? 'rgba(168,85,247,0.12)' : isFull ? 'rgba(245,158,11,0.10)' : isPle ? 'rgba(16,185,129,0.12)' : 'rgba(34,211,238,0.05)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, w, h);
+      if (h > 2) { ctx.fillStyle = topCol; ctx.fillRect(x, y, w, 2); }
+      if (i === S.pinnedLayer || i === S.hoverLayer) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+        ctx.strokeRect(x - 1, padT, w + 2, gh);
+      }
+    }
+
+    drawSeriesLine(ctx, ent.slice(0, LAYERS), 0, 1, padL + bw * 0.5, bw, padT, gh, '#34d399', 2.0, 'rgba(52,211,153,0.10)');
+    drawSeriesLine(ctx, shg.slice(0, LAYERS), 0, 1, padL + bw * 0.5, bw, padT, gh, '#f472b6', 1.8, 'rgba(244,114,182,0.08)');
+
+    ctx.font = '600 9.5px "JetBrains Mono", monospace';
+    ctx.fillStyle = 'rgba(148,178,224,0.62)';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(`${Math.round(maxLat)}µs`, padL - 7, padT + 4);
+    ctx.fillText(`${Math.round(maxLat/2)}µs`, padL - 7, padT + gh / 2);
+    ctx.fillText('0µs', padL - 7, padT + gh);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#34d399'; ctx.fillText('1.0', padL + gw + 7, padT + 4);
+    ctx.fillStyle = '#f472b6'; ctx.fillText('0.5', padL + gw + 7, padT + gh / 2);
+    ctx.fillStyle = 'rgba(148,178,224,0.5)'; ctx.fillText('0.0', padL + gw + 7, padT + gh);
+
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    for (let i = 0; i < nL; i += 4) {
+      ctx.fillStyle = i === LAYERS ? '#d8b4fe' : (FULL_ATTN.has(i) ? '#fbbf24' : 'rgba(148,178,224,0.58)');
+      ctx.fillText(i === LAYERS ? 'MTP' : `L${String(i).padStart(2,'0')}`, padL + (i + 0.5) * bw, padT + gh + 6);
+    }
+    drawInlineLegend(ctx, padL, 5, [
+      ['#38bdf8', 'DeltaNet µs'], ['#f59e0b', 'Full-Attn µs'], ['#10b981', 'PLE µs'],
+      ['#a855f7', 'MTP µs'], ['#34d399', '— Entropy'], ['#f472b6', '— Shared Gate']
+    ]);
+  }
+  else if (S.depthTab === 'hc') {
+    depGeom = {padL, gw, n: LAYERS};
+    const hc = L.hc_norm || [];
+    const xn = L.x_norm || [];
+    let mx = 1.0;
+    for (let i = 0; i < LAYERS; i++) {
+      if (xn[i] > mx) mx = xn[i];
+      if (hc[i]) for (let s = 0; s < 4; s++) if (hc[i][s] > mx) mx = hc[i][s];
+    }
+    mx *= 1.12;
+    const bw = gw / LAYERS;
+    const cols = ['#22d3ee', '#a855f7', '#f59e0b', '#10b981'];
+    const fills = ['rgba(34,211,238,0.08)', 'rgba(168,85,247,0.08)', 'rgba(245,158,11,0.08)', 'rgba(16,185,129,0.08)'];
+    for (let s = 0; s < 4; s++) {
+      const arr = [];
+      for (let i = 0; i < LAYERS; i++) arr.push((hc[i] && hc[i][s]) || 0);
+      drawSeriesLine(ctx, arr, 0, mx, padL + bw * 0.5, bw, padT, gh, cols[s], 2.1, fills[s]);
+    }
+    ctx.save(); ctx.setLineDash([4, 3]);
+    drawSeriesLine(ctx, xn.slice(0, LAYERS), 0, mx, padL + bw * 0.5, bw, padT, gh, 'rgba(255,255,255,0.75)', 1.5);
+    ctx.restore();
+
+    ctx.font = '600 9.5px "JetBrains Mono", monospace';
+    ctx.fillStyle = 'rgba(148,178,224,0.62)';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(mx.toFixed(0), padL - 7, padT + 4);
+    ctx.fillText((mx/2).toFixed(0), padL - 7, padT + gh / 2);
+    ctx.fillText('0', padL - 7, padT + gh);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    for (let i = 0; i < LAYERS; i += 4)
+      ctx.fillText(`L${String(i).padStart(2,'0')}`, padL + (i + 0.5) * bw, padT + gh + 6);
+
+    drawInlineLegend(ctx, padL, 5, [
+      ['#22d3ee', 'HC-0'], ['#a855f7', 'HC-1'], ['#f59e0b', 'HC-2'], ['#10b981', 'HC-3'], ['#ffffff', '--- MoE x_norm']
+    ]);
+    if (S.mode < 2 && !S.sim) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+      ctx.fillText('Switch to FULL mode for live HC norms', padL + gw, 5);
+    }
+  }
+  else if (S.depthTab === 'steer') {
+    depGeom = {padL, gw, n: LAYERS};
+    const sd = (L.steer_dot || new Array(LAYERS).fill(0)).slice(0, LAYERS);
+    let mx = 0.5;
+    for (const v of sd) mx = Math.max(mx, Math.abs(v));
+    mx *= 1.18;
+    const bw = gw / LAYERS;
+    const midY = padT + gh / 2;
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.24)';
+    ctx.beginPath(); ctx.moveTo(padL, midY); ctx.lineTo(padL + gw, midY); ctx.stroke();
+
+    for (let i = 0; i < LAYERS; i++) {
+      const v = sd[i] || 0;
+      const h = (Math.abs(v) / mx) * (gh / 2);
+      const x = padL + i * bw + 2.5;
+      const w = Math.max(3, bw - 5);
+      const y = v >= 0 ? midY - h : midY;
+      const g = ctx.createLinearGradient(0, v >= 0 ? y : midY, 0, v >= 0 ? midY : y + h);
+      if (v >= 0) { g.addColorStop(0, 'rgba(244,63,94,0.88)'); g.addColorStop(1, 'rgba(244,63,94,0.18)'); }
+      else { g.addColorStop(0, 'rgba(34,211,238,0.18)'); g.addColorStop(1, 'rgba(34,211,238,0.88)'); }
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, w, h);
+      if (h > 2) {
+        ctx.fillStyle = v >= 0 ? '#fda4af' : '#67e8f9';
+        ctx.fillRect(x, v >= 0 ? y : y + h - 2, w, 2);
+      }
+    }
+    ctx.font = '600 9.5px "JetBrains Mono", monospace';
+    ctx.fillStyle = 'rgba(148,178,224,0.62)';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(`+${mx.toFixed(1)}`, padL - 7, padT + 4);
+    ctx.fillText('0.0', padL - 7, midY);
+    ctx.fillText(`-${mx.toFixed(1)}`, padL - 7, padT + gh);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    for (let i = 0; i < LAYERS; i += 4)
+      ctx.fillText(`L${String(i).padStart(2,'0')}`, padL + (i + 0.5) * bw, padT + gh + 6);
+
+    const stName = (d && d.steering && d.steering.default) || 'refusal';
+    drawInlineLegend(ctx, padL, 5, [
+      ['#f43f5e', `+⟨x, ${stName}⟩`], ['#22d3ee', `−⟨x, ${stName}⟩`]
+    ]);
+  }
+  else if (S.depthTab === 'radar') {
+    const H = (d && d.hist) || {};
+    const jacc = H.jaccard || [], ent = H.ent || [], lat = H.lat_ms || [];
+    const n = Math.max(2, jacc.length, ent.length, lat.length);
+    const stepX = gw / Math.max(1, n - 1);
+    const maxLat = Math.max(10, ...lat) * 1.18;
+
+    drawSeriesLine(ctx, lat, 0, maxLat, padL, stepX, padT, gh, '#22d3ee', 2.0, 'rgba(34,211,238,0.10)');
+    drawSeriesLine(ctx, jacc, 0, 1, padL, stepX, padT, gh, '#f43f5e', 2.1, 'rgba(244,63,94,0.11)');
+    drawSeriesLine(ctx, ent, 0, 1, padL, stepX, padT, gh, '#34d399', 1.9, 'rgba(52,211,153,0.08)');
+
+    ctx.font = '600 9.5px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#22d3ee'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(`${maxLat.toFixed(0)}ms`, padL - 7, padT + 4);
+    ctx.fillText('0ms', padL - 7, padT + gh);
+    ctx.fillStyle = '#f43f5e'; ctx.textAlign = 'left';
+    ctx.fillText('1.0', padL + gw + 7, padT + 4);
+    ctx.fillText('0.0', padL + gw + 7, padT + gh);
+
+    drawInlineLegend(ctx, padL, 5, [
+      ['#22d3ee', 'Step ms'], ['#f43f5e', 'Routing Lock (Jaccard)'], ['#34d399', 'Mean Entropy']
+    ]);
+  }
+}
+
+function drawSeriesLine(ctx, arr, vmin, vmax, x0, dx, y0, h, color, width, fillCol) {
+  if (!arr || arr.length < 2) return;
+  const pts = [];
+  for (let i = 0; i < arr.length; i++) {
+    const t = (arr[i] - vmin) / Math.max(1e-6, vmax - vmin);
+    pts.push([x0 + i * dx, y0 + h - Math.max(0, Math.min(1, t)) * h]);
+  }
+  ctx.save();
+  // 1. Translucent gradient area fill (separate path so stroke never closes vertically!)
+  if (fillCol) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.lineTo(pts[pts.length - 1][0], y0 + h);
+    ctx.lineTo(pts[0][0], y0 + h);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(0, y0, 0, y0 + h);
+    g.addColorStop(0, fillCol);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+  // 2. Crisp open glowing spline stroke
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 6;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawInlineLegend(ctx, x, y, items) {
+  ctx.font = '600 9.5px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  let cx = x;
+  for (const [col, label] of items) {
+    ctx.fillStyle = col;
+    ctx.fillRect(cx, y + 2, 7, 7);
+    ctx.fillStyle = 'rgba(224,235,250,0.82)';
+    ctx.fillText(label, cx + 10, y);
+    cx += 18 + ctx.measureText(label).width;
+  }
+}
+
+// ================= Synthetic Demo Simulator =================
+let simState = null;
+function simReset() { simInit(); }
+function simInit() {
+  const res = new Uint8Array(LAYERS * EXPERTS);
+  for (let l = 0; l < LAYERS; l++)
+    for (let e = 0; e < EXPERTS; e++) {
+      const h = ((l * 131 + e * 37) % 100);
+      res[l * EXPERTS + e] = h < 60 ? 2 : (h < 82 ? 1 : 0);
+    }
+  S.residency = res;
+  simState = {
+    cum: new Float32Array(LAYERS * EXPERTS),
+    think: new Float32Array(LAYERS * EXPERTS),
+    ans: new Float32Array(LAYERS * EXPERTS),
+    cold: new Float32Array(LAYERS * EXPERTS),
+    heat: new Float32Array(LAYERS * EXPERTS),
+    histJ: [], histE: [], histL: [], toks: [], step: 0,
+    words: ['<think>','Inspecting',' Qwen4',' 40-layer',' hybrid',' routing',' across',' 256',' experts','...',' DeltaNet',' runs',' at',' 138µs',' while',' QSA',' layers',' spike','.\n','</think>','Fused',' telemetry',' adds',' only',' 0.36%',' overhead',' at',' 314',' tok/s','!'],
+    wIdx: 0, inThink: true, nThink: 0, nAns: 0,
+  };
+}
+
+function simTick() {
+  if (!S.sim || S.paused || !simState) return;
+  const st = simState; st.step++;
+  const word = st.words[st.wIdx++ % st.words.length];
+  if (word === '<think>') st.inThink = true;
+  if (word === '</think>') st.inThink = false;
+  if (st.inThink) st.nThink += 2; else st.nAns += 2;
+  st.toks.push({text: word, phase: st.inThink ? 'think' : 'answer', n: 2 + (st.step % 3)});
+  if (st.toks.length > 24) st.toks.shift();
+
+  const lat_us = [], ent = [], sh_gate = [], x_norm = [], hc_norm = [], steer_dot = [], picks = [], wts = [], resL = [];
+  for (let i = 0; i < LAYERS * EXPERTS; i++) st.heat[i] *= 0.80;
+
+  for (let l = 0; l < LAYERS; l++) {
+    const isFull = FULL_ATTN.has(l), isPle = l === PLE_LAYER;
+    lat_us.push(isFull ? 168 + Math.sin(st.step * 0.2 + l) * 12 : (isPle ? 188 : 136 + Math.sin(l * 0.5) * 6));
+    ent.push(0.78 + 0.14 * Math.sin(l * 0.22 + st.step * 0.12));
+    sh_gate.push(0.28 + 0.22 * Math.sin(l * 0.17 + 0.5));
+    const xn = 12 + l * 0.65 + Math.sin(l * 0.4 + st.step * 0.1) * 2.5;
+    x_norm.push(xn);
+    hc_norm.push([xn * 0.85, xn * 1.15, xn * 0.62, xn * 1.32]);
+    steer_dot.push((l >= 1 ? Math.sin((l - 8) * 0.24) * (st.inThink ? 1.4 : -0.9) : 0));
+
+    const pk = [], wt = [], rs = [];
+    const baseE = st.inThink ? ((l * 17 + Math.floor(st.step / 3) * 5) % 210) : ((l * 29 + 110 + st.step * 7) % 240);
+    let wsum = 0; const rawW = [];
+    for (let k = 0; k < 8; k++) {
+      pk.push((baseE + k * 19 + ((st.step * (k + 3)) % 13)) & 255);
+      const w = Math.exp(-k * 0.34) * (0.85 + Math.random() * 0.3);
+      rawW.push(w); wsum += w;
+    }
+    for (let k = 0; k < 8; k++) {
+      const wn = rawW[k] / wsum; wt.push(Math.round(wn * 255));
+      const idx = l * EXPERTS + pk[k], rc = S.residency[idx];
+      rs.push(rc);
+      if (rc === 0) st.cold[idx] += 1;
+      st.heat[idx] = Math.min(255, st.heat[idx] + 115 + wn * 180);
+      st.cum[idx] += 1;
+      if (st.inThink) st.think[idx] += 1; else st.ans[idx] += 1;
+    }
+    picks.push(pk); wts.push(wt); resL.push(rs);
+  }
+  lat_us.push(220); ent.push(0.84); sh_gate.push(0.41); x_norm.push(34); hc_norm.push([32,38,24,41]); steer_dot.push(0);
+  picks.push(picks[39]); wts.push(wts[39]); resL.push(resL[39]);
+
+  for (let i = 0; i < LAYERS * EXPERTS; i++) {
+    S.sparks[i] = Math.min(255, Math.round(st.heat[i]));
+    if (S.view === 'heat') S.matrix[i] = S.sparks[i];
+    else if (S.view === 'cum') S.matrix[i] = Math.min(255, Math.round(Math.log1p(st.cum[i]) * 58));
+    else if (S.view === 'cold') S.matrix[i] = Math.min(255, Math.round(Math.log1p(st.cold[i]) * 90));
+    else if (S.view === 'diff') {
+      const t = st.think[i] / Math.max(1, st.nThink), a = st.ans[i] / Math.max(1, st.nAns);
+      S.matrix[i] = (t + a) > 0 ? Math.max(0, Math.min(255, Math.round(128 + ((t - a) / (t + a)) * 127))) : 128;
+    }
+  }
+
+  st.histJ.push(0.24 + 0.12 * Math.sin(st.step * 0.15));
+  st.histE.push(0.81 + 0.06 * Math.cos(st.step * 0.1));
+  st.histL.push(5.38 + Math.random() * 0.45);
+  if (st.histJ.length > 80) { st.histJ.shift(); st.histE.shift(); st.histL.shift(); }
+
+  const topE = [];
+  for (let k = 0; k < 10; k++) {
+    const l = (k * 4 + 3) % LAYERS, e = picks[l][0];
+    topE.push({l, e, hits: Math.max(1, Math.round(st.cum[l*EXPERTS+e])), w: 0.24, cold: Math.round(st.cold[l*EXPERTS+e]), res: S.residency[l*EXPERTS+e]});
+  }
+  topE.sort((a,b) => b.hits - a.hits);
+
+  const frame = {
+    available: true, mode: 2, recs: st.step * 40, step_us: 5420,
+    phase: st.inThink ? 'think' : 'answer',
+    phase_counts: {think: st.nThink, answer: st.nAns},
+    tokens: st.toks, loop_score: st.histJ[st.histJ.length - 1],
+    rate: {tok_s_1: 313.7 + Math.sin(st.step * 0.2) * 18, step_ms: 5.42, tokens_per_step: 2.27},
+    gpus: [{power: 288, temp: 57}],
+    ec: {enabled: true, dec_hit_pct: 99.4, misses_per_step: 0.18, copies: st.step * 2, live_slots: 19321, slots: 21699},
+    steering: {default: 'refusal'},
+    layers: {lat_us, ent, sh_gate, x_norm, hc_norm, steer_dot, picks, wts, res: resL},
+    hist: {jaccard: st.histJ, ent: st.histE, lat_ms: st.histL},
+    top_experts: topE,
+  };
+  S.frame = frame;
+  updateDom(frame);
+}
+
+// ================= Main 60 FPS Render Loop & Boot =================
+function raf(now) {
+  renderMatrix(now);
+  renderDepth();
+  requestAnimationFrame(raf);
+}
+
+drawColorbar();
+(async function boot() {
+  const qp = new URLSearchParams(location.search);
+  S.snap = qp.get('snap') === '1';
+  if (qp.get('view')) setView(qp.get('view'));
+  if (qp.get('palette')) setPalette(qp.get('palette'));
+  if (qp.get('tab')) setDepthTab(qp.get('tab'));
+  if (qp.get('insp')) setInspTab(qp.get('insp'));
+  if (qp.get('sim') === '1') {
+    toggleSim();
+    for (let i = 0; i < 28; i++) simTick();
+    for (let i = 0; i < LAYERS * EXPERTS; i++) S.smoothSparks[i] = S.matrix[i];
+    renderMatrix(performance.now());
+    renderDepth();
+    if (!S.snap) { setInterval(simTick, 95); requestAnimationFrame(raf); }
+    return;
+  }
+  await fetchInfo();
+  try {
+    const r = await fetch(`/api/telem/frame?view=${encodeURIComponent(S.view)}`);
+    if (r.ok) ingestFrame(await r.json());
+  } catch (e) {}
+  if (!S.snap) {
+    connectStream();
+    setInterval(simTick, 95);
+    requestAnimationFrame(raf);
+  }
+})();
+</script>
+</body>
+</html>

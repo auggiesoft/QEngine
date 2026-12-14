@@ -112,6 +112,9 @@ SIGS = {
     "qe_prefill_cancel": (None, [c_void_p, c_int]),
     "qe_slot_fault": (c_int, [c_void_p, c_int, c_char_p, c_int]),
     "qe_drv_gate": (c_int, [c_int]),
+    "qe_telem_set": (c_int, [c_void_p, c_int]),
+    "qe_telem_get_mode": (c_int, [c_void_p]),
+    "qe_telem_ptrs": (c_int, [c_void_p, ctypes.POINTER(c_void_p), ctypes.POINTER(c_void_p)]),
 }
 
 
@@ -157,7 +160,7 @@ GROUPS = {
 }
 SINGLE = ("qe_par_info", "qe_host_mem_info", "qe_graph_info", "qe_set_exit_hook", "qe_vocab", "qe_num_slots", "qe_pool_tokens", "qe_kv_in_ram", "qe_can_admit", "qe_pause_for", "qe_set_limit", "qe_warmup",
           "qe_reset", "qe_set_lookahead", "qe_ban_tokens", "qe_force", "qe_cut_after",
-          "qe_logits_batched", "qe_logits_top")
+          "qe_logits_batched", "qe_logits_top", "qe_telem_set", "qe_telem_get_mode", "qe_telem_ptrs")
 
 
 def bind(lib):
@@ -842,6 +845,16 @@ class Engine(SteeringMixin):  # + steer_info / set_steering / capture (server/st
         x = np.empty(self.vocab(), dtype=np.float32)
         n = self.lib.qe_logits_read(self.h, int(slot), int(row), x.ctypes.data_as(ctypes.POINTER(c_float)))
         return x if n > 0 else None
+
+    def telem_set(self, mode):
+        if "qe_telem_set" not in self.fns:
+            return 0
+        return int(self.lib.qe_telem_set(self.h, int(mode)))
+
+    def telem_mode(self):
+        if "qe_telem_get_mode" not in self.fns:
+            return 0
+        return int(self.lib.qe_telem_get_mode(self.h))
 
     def close(self):
         if self.h:

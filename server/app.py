@@ -1682,6 +1682,19 @@ class Generator:
             assert not clash, f"/api/stats keys shadow metrics keys: {sorted(clash)}"
             return dict(base, **extra)
         self.metrics.snapshot = wrapped
+        self.telem = None
+        try:
+            from telem_collector import TelemetryCollector
+            def _set_tmode(m):
+                out = [0]
+                self.run_on_engine(lambda: out.__setitem__(0, self.engine.telem_set(m)))
+                return out[0]
+            self.telem = TelemetryCollector(self.engine, mode_setter=_set_tmode, metrics=self.metrics)
+            self.metrics.telem = self.telem
+            if self.telem.available:
+                print(f"telemetry: live neural observatory ready on :{args.metrics_port}/viz (mode={self.telem.info()['mode']})", flush=True)
+        except Exception as ex:
+            print(f"telemetry: disabled ({ex})", flush=True)
         if args.metrics_port:
             self.metrics.serve(args.metrics_host, args.metrics_port)
         if env_str("QE_WARMUP", "1") != "0":  # pre-build decode graphs (no first-use stalls)
@@ -3147,6 +3160,8 @@ class Job:
         self.stops = [s for s in (p.get("stop") or []) if s]
         self.t0 = time.time()
         g.metrics.prefill_start(self)
+        if getattr(g, "telem", None) is not None:
+            g.telem.note_prefill(len(self.ids))
         e.set_steering(*p.get("steering_sel", STEER_DEFAULT))  # this request's steering (keys the cached prefixes)
         self.slot = e.start_begin(self.ids, g.args.mtp_k, self.affinity, g.system_end(self.ids),
                                   getattr(self.ids, "mm", None))
@@ -3532,6 +3547,11 @@ class Job:
             self.on_text(s)
             if STEP_PROF:
                 self.prof_emit += _pc() - q0
+            if getattr(g, "telem", None) is not None and pending:
+                in_th = bool(self.tc.open) if self.tc is not None else (
+                    getattr(getattr(self, "parser", None), "mode", "") == "reasoning"
+                )
+                g.telem.note_tokens(self.slot, unmark(s), in_th, len(pending))
         if gdone and not stop_now:
             self.finish, stop_now = "stop", True
         c = self.grammar if self.grammar is not None else self.tcb
