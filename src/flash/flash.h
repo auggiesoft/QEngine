@@ -447,6 +447,7 @@ struct ColdTab {
     __host__ __device__ ColdTab(std::nullptr_t = nullptr) {}
     __host__ __device__ ColdTab(const uintptr_t* p, unsigned char* t) : ptr(p), touch(t) {}
 };
+#include "flash_telem.cuh"
 #ifdef __CUDACC__
 __device__ __forceinline__ const char* grp_ptr(const char* groups, int li, int ndev, const ColdTab& ct, unsigned* coldcnt) {
     if (li < ndev) return groups + (size_t)li * GRP_BYTES;
@@ -2124,7 +2125,15 @@ private:  // block unions of the prefill attention row groups (flash_pfq.cuh k_q
 public:
     void rtrace_dump(const char* path);
     void dt_stop();  // [disk-tier-r23fix] (review M6) qe_destroy / flash_run's exit: the disk tier's threads and memory, cleanly
+    // Live CUDA-Graph-safe telemetry (flash_telem.cuh): 0=OFF, 1=FAST, 2=FULL
+    void telem_alloc();
+    void telem_set_mode(int mode);
+    int  telem_mode() const { return telem_mode_; }
+    void telem_publish_ec();
+    const TelemCtrl* telem_ctrl() const { return telem_ctrl_; }
+    const TelemRec*  telem_ring() const { return telem_ring_; }
 private:
+    void telem_emit(Layer& L, int m, bool is_pf, bool already_staged = false);
     // pipelined QSA prefill chunks (prefill-r3, FLASH_QSA_PIPE): qsa() with qsa_split_ = 1 stops after sending the
     // chunk's partials (buffers of slot qsa_buf_), qsa_back(slot) combines them and runs o_proj later, after the next
     // chunk's front half (the partial exchange flies under it)
@@ -2214,6 +2223,14 @@ private:
     unsigned* rt_cnt_ = nullptr;  // records written (device)
     float* rt_la_ = nullptr;      // the lookahead router logits [8][RROWS]
     unsigned rt_cap_ = 0;
+    // Live telemetry ring (mapped pinned host memory, zero-copy readable from host)
+    TelemCtrl* telem_ctrl_ = nullptr;
+    TelemCtrl* telem_ctrl_d_ = nullptr;
+    TelemRec*  telem_ring_ = nullptr;
+    TelemRec*  telem_ring_d_ = nullptr;
+    TelemRec*  telem_stage_d_ = nullptr; // L2-cached VRAM staging [LAYERS + 1] (13 KB)
+    unsigned*  telem_seq_d_ = nullptr;
+    int        telem_mode_ = 0;
     int* gsel_ = nullptr;
     float *gw_ = nullptr, *gsh_ = nullptr;
     int* lmap_ = nullptr;

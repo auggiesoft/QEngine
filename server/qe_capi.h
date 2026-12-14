@@ -185,6 +185,13 @@ int qe_capture(void* e, const int* ids, int n, int r0, float* out);
 // lookup accepted}; the server prints their difference over a request (server/engine_stats.py, QE_STATS_LOG)
 void qe_draft_stats(void* e, int slot, long long* out);
 
+// ======================================================= TIER 12 "telemetry": live layer & expert telemetry (optional)
+// Zero-copy mapped host ring buffer (src/flash/flash_telem.cuh): mode 0 = OFF (0% overhead, not in CUDA graphs),
+// 1 = FAST (routing, weights, residency, entropy, shared gate, GPU timers), 2 = FULL (+ norms, HC streams, steering dot).
+int qe_telem_set(void* e, int mode);
+int qe_telem_get_mode(void* e);
+int qe_telem_ptrs(void* e, void** ctrl_out, void** ring_out);
+
 #ifdef __cplusplus
 }
 #endif

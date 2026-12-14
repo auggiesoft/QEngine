@@ -5,6 +5,7 @@
 #include "../qe_log.h"
 #include "../drv_gate.h"
 #define QE_FLASH_DEV_TU  // [q35-int6-rev L4] the one TU whose c_grp_bytes is set (flash.h)
+#define FLASH_TELEM_KERNELS 1
 #include "flash.h"
 #include "pp_plan.h"
 #include "../slot_policy.h"
@@ -3369,6 +3370,7 @@ void Worker::alloc_state() {
         if (has_mtp_) mtp_.stats = (int*)dalloc(NE * 4);
     }
     if (env_str("FLASH_RTRACE") && p_.rank == 0) rtrace_alloc();  // [disk-tier-r1] routing trace ring (host-mapped)
+    if (p_.rank == 0) telem_alloc();  // live CUDA-Graph-safe telemetry ring (mode 0 = off by default)
     if (has_mtp_) {
         alloc_full(mtp_);
         Rmin_ = (float*)dalloc((size_t)RW * 4);
@@ -5574,6 +5576,7 @@ void Worker::ec_init() {
         ec_bound_ = 0;
     }
     CUDA_CHECK(cudaMemcpy(ec_tab_d_, ec_tab_h_, (size_t)n * sizeof(uintptr_t), cudaMemcpyHostToDevice));
+    telem_publish_ec();
 }
 
 // [q4-i59] issue #59: a D3 C worker whose load ran out of memory used to keep its partial allocations (2 x 16 GB cards:
@@ -5586,6 +5589,8 @@ size_t Worker::release_failed_load(bool tp_rank) {
     const size_t had = wbytes_;
     drop_all_graphs(nullptr);
     if (rt_ring_) { (void)cudaFreeHost(rt_ring_); rt_ring_ = rt_ring_d_ = nullptr; }  // [disk-tier-r01fix] (review L4)
+    if (telem_ring_) { (void)cudaFreeHost(telem_ring_); telem_ring_ = telem_ring_d_ = nullptr; }
+    if (telem_ctrl_) { (void)cudaFreeHost(telem_ctrl_); telem_ctrl_ = telem_ctrl_d_ = nullptr; }
     dt_release();  // [disk-tier-r3] the RAM tier, its threads and the group file
     // [dyn-slots-r3fix] (review L3) the lazy slot blocks: chunks released, address ranges freed (small_load_retry loads again)
     for (auto& r : ss_vr_) r.free_all();
@@ -6090,6 +6095,7 @@ void Worker::ec_tick(int ctx_end, int kind, bool adm) {
                 if (sl.ss >= 0 && sl.ss < 64 && sl.live && sl.ci >= 0) res[sl.ss]++;
             for (int s = 0; s < 64 && s < (int)ss_regs_.size(); s++) ss_res_pub_[s].store(res[s], std::memory_order_relaxed);
         }
+        telem_publish_ec();
     }
     // copies that landed: switch the table entries to the device slots
     for (auto& sl : ec_slots_)
@@ -6847,6 +6853,7 @@ void Worker::set_steer(int nv, const int* flo, const int* fhi, const float* w) {
         }
     }
     CUDA_CHECK(cudaStreamSynchronize(st_));
+    if (telem_ctrl_) telem_ctrl_->steer_loaded = 1u;
 }
 
 void Worker::set_steer_slot(int s, int vec, int mode, int lo, int hi, float scale) {
@@ -8287,7 +8294,6 @@ void Worker::rtrace_dump(const char* path) {
     rt_ring_ = rt_ring_d_ = nullptr;
 }
 
-
 // [qfn2-pf-p1] next-layer expert prefetch (default on where the host-backed rule applies; FLASH_EC_PF=0 off fixes)
 // each row's top-TOPK lookahead experts counted per expert (rank by value, ties by index: the router's order)
 __global__ void k_epf_mark(const float* __restrict__ la, int ld, int* __restrict__ marks) {
@@ -8502,6 +8508,129 @@ void Worker::epf_end(Layer& L) {
     }
 }
 
+void Worker::telem_alloc() {
+    if (telem_ctrl_ || p_.rank != 0) return;
+    if (cudaHostAlloc((void**)&telem_ctrl_, sizeof(TelemCtrl), cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess) {
+        cudaGetLastError();
+        telem_ctrl_ = nullptr;
+        return;
+    }
+    const size_t rb = (size_t)kTelemRingCap * sizeof(TelemRec);
+    if (cudaHostAlloc((void**)&telem_ring_, rb, cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess) {
+        cudaGetLastError();
+        (void)cudaFreeHost(telem_ctrl_);
+        telem_ctrl_ = nullptr;
+        telem_ring_ = nullptr;
+        return;
+    }
+    memset(telem_ctrl_, 0, sizeof(TelemCtrl));
+    memset(telem_ring_, 0, rb);
+    CUDA_CHECK(cudaHostGetDevicePointer((void**)&telem_ctrl_d_, telem_ctrl_, 0));
+    CUDA_CHECK(cudaHostGetDevicePointer((void**)&telem_ring_d_, telem_ring_, 0));
+    telem_seq_d_ = (unsigned*)dalloc(4);
+    CUDA_CHECK(cudaMemset(telem_seq_d_, 0, 4));
+    telem_stage_d_ = (TelemRec*)dalloc((size_t)(LAYERS + 1) * sizeof(TelemRec));
+    CUDA_CHECK(cudaMemset(telem_stage_d_, 0, (size_t)(LAYERS + 1) * sizeof(TelemRec)));
+    telem_ctrl_->magic = kTelemMagic;
+    telem_ctrl_->version = kTelemVersion;
+    telem_ctrl_->layers = LAYERS;
+    telem_ctrl_->num_experts = NE;
+    telem_ctrl_->topk = TOPK;
+    telem_ctrl_->ple_layer = PLE_LAYER;
+    telem_ctrl_->ring_cap = kTelemRingCap;
+    telem_ctrl_->rec_bytes = (uint32_t)sizeof(TelemRec);
+    uint64_t fmask = 0;
+    for (int li = 0; li < LAYERS && li < 64; li++)
+        if (L_[li].full) fmask |= (1ull << li);
+    telem_ctrl_->full_attn_mask_lo = (uint32_t)(fmask & 0xffffffffu);
+    telem_ctrl_->full_attn_mask_hi = (uint32_t)(fmask >> 32);
+    telem_ctrl_->steer_loaded = steer_w_ ? 1u : 0u;
+    telem_ctrl_->ec_enabled = ec_on_ ? 1u : 0u;
+    const int init_mode = std::clamp(env_int("FLASH_TELEM", 0), 0, 2);
+    telem_mode_ = init_mode;
+    telem_ctrl_->mode = (uint32_t)init_mode;
+    telem_publish_ec();
+    if (init_mode > 0)
+        fprintf(stderr, "[flash] live telemetry on (FLASH_TELEM=%d): %u records (%.1f MB mapped host RAM)\n",
+                init_mode, kTelemRingCap, (sizeof(TelemCtrl) + rb) / 1e6);
+}
+
+void Worker::telem_set_mode(int mode) {
+    if (!telem_ctrl_) return;
+    mode = std::clamp(mode, 0, 2);
+    if (mode == telem_mode_) return;
+    CUDA_CHECK(cudaSetDevice(dev_));
+    drop_all_graphs(nullptr);
+    telem_mode_ = mode;
+    telem_ctrl_->mode = (uint32_t)mode;
+    telem_publish_ec();
+    fprintf(stderr, "[flash] live telemetry mode -> %d (graphs invalidated for clean capture)\n", mode);
+}
+
+void Worker::telem_publish_ec() {
+    if (!telem_ctrl_) return;
+    telem_ctrl_->ec_enabled = ec_on_ ? 1u : 0u;
+    telem_ctrl_->steer_loaded = steer_w_ ? 1u : 0u;
+    const EcStats s = ec_stats();
+    telem_ctrl_->ec_stats[0] = s.dec_steps;
+    telem_ctrl_->ec_stats[1] = s.dec_touch;
+    telem_ctrl_->ec_stats[2] = s.dec_miss;
+    telem_ctrl_->ec_stats[3] = s.copies;
+    telem_ctrl_->ec_stats[4] = s.resident;
+    telem_ctrl_->ec_stats[5] = s.ncold;
+    telem_ctrl_->ec_stats[6] = s.live_slots;
+    telem_ctrl_->ec_stats[7] = s.slots;
+    telem_ctrl_->ec_stats[8] = s.pf_touch;
+    telem_ctrl_->ec_stats[9] = s.pf_miss;
+    for (int li = 0; li < LAYERS && li < 64; li++) {
+        const Layer& L = L_[li];
+        uint8_t* row = telem_ctrl_->exp_residency[li];
+        memset(row, kTelemResPinned, NE);
+        for (int j = 0; j < L.ncold && j < (int)L.cexp.size(); j++) {
+            const int e = L.cexp[j];
+            if (e < 0 || e >= NE) continue;
+            const bool is_host = !ec_tab_h_ || ((ec_tab_h_[L.coff + j] & 1) != 0);
+            if (is_host) row[e] = kTelemResCold;
+            else if (row[e] != kTelemResCold) row[e] = kTelemResCached;
+        }
+    }
+}
+
+void Worker::telem_emit(Layer& L, int m, bool is_pf, bool already_staged) {
+    if (telem_mode_ <= 0 || !telem_ring_d_ || !telem_stage_d_ || m <= 0) return;
+    const bool mtp = &L == &mtp_;
+    const int li = mtp ? LAYERS : (int)(&L - L_.data());
+    uint8_t fl = (is_pf ? kTelemFlagPrefill : 0u) |
+                 (L.full ? kTelemFlagFullAttn : 0u) |
+                 (mtp ? kTelemFlagMtp : 0u) |
+                 (!mtp && li == PLE_LAYER ? kTelemFlagPle : 0u);
+    const ColdTab ct = (is_pf && pfs_use_ && !mtp) ? stab(L) : ctab(L);
+    if (!already_staged) {
+        if (telem_mode_ == 1) {
+            k_telem_fast<<<1, 64, 0, st_>>>(gsel_, gw_, gsh_, L.gmap, ct, L.ndev, stepc_,
+                                            telem_stage_d_ + li, m, li, fl);
+            KCHK("k_telem_fast");
+        } else {
+            const float* sdir = nullptr;
+            if (!mtp && steer_w_ && steer_nv_ > 0 && li >= steer_lo_v_[0] && li <= steer_hi_v_[0]) {
+                sdir = steer_w_ + ((size_t)LAYERS + li) * H;
+                fl |= kTelemFlagSteer;
+            }
+            k_telem_full<<<1, 256, 0, st_>>>(gsel_, gw_, gsh_, L.gmap, ct, L.ndev, x_, R_, sdir, stepc_,
+                                             telem_stage_d_ + li, m, li, fl);
+            KCHK("k_telem_full");
+        }
+    }
+    // Single coalesced 128-bit burst flush per step (at Layer 39, MTP, or prefill chunk)
+    if (is_pf || mtp) {
+        k_telem_flush<<<1, 256, 0, st_>>>(telem_stage_d_ + li, 1, telem_seq_d_, telem_ctrl_d_, telem_ring_d_);
+        KCHK("k_telem_flush");
+    } else if (li == LAYERS - 1) {
+        k_telem_flush<<<1, 256, 0, st_>>>(telem_stage_d_, LAYERS, telem_seq_d_, telem_ctrl_d_, telem_ring_d_);
+        KCHK("k_telem_flush");
+    }
+}
+
 #include "flash_disk.cuh"  // [disk-tier-r2 / r3]
 
 void Worker::moe(Layer& L, int m) {
@@ -8515,6 +8644,7 @@ void Worker::moe(Layer& L, int m) {
         else gemv_w16_rows(L.router, x_, H, rlog_, RROWS, m, st_, 4, (size_t)m * RROWS);
         k_topk_rows<<<m, NE, 0, st_>>>(rlog_, ns, gsel_, gw_, gsh_, L.stats, m);
         }
+        if (telem_mode_ > 0 && telem_ring_d_) telem_emit(L, m, pf_);
         if (dt_ && pf_ && pfs_use_) dt_pfpred(L, m);  // ([scale-m64] review H1: a wide decode step is no staged prefill)  // [disk-tier-r5] the next layer's experts, for its staging request (rlog_ is free now)
         // down into the slot buffer + ordered sums (not in deterministic mode: its fixed-point atomics are exact)
         // when the batch's slots fit the mixer scratch block
@@ -8703,11 +8833,21 @@ void Worker::moe(Layer& L, int m) {
     static const int gmin = env_int("FLASH_MOE_G", 9);
     const bool grouped = gmin > 0 && m >= gmin && m > 1 && !(L.router8.q && m <= 8 && (rv == 0 || rv == 5)) && rv != 2;
     bool sel_ok = false;  // [disk-tier-r01fix] (review M4) this path wrote gsel_ (k_route2 does not)
+    bool telem_fused = false;
     if (L.router8.q && m <= 8 && (rv == 0 || rv == 5)) {  // router v5: GEMV + top-10 + jobs in one kernel
         sel_ok = true;
+        TelemRec* tdst = nullptr;
+        int tli = 0; uint8_t tfl = 0;
+        if (telem_mode_ == 1 && telem_stage_d_) {
+            const bool mtp = &L == &mtp_;
+            tli = mtp ? LAYERS : (int)(&L - L_.data());
+            tfl = (L.full ? kTelemFlagFullAttn : 0u) | (mtp ? kTelemFlagMtp : 0u) | (!mtp && tli == PLE_LAYER ? kTelemFlagPle : 0u);
+            tdst = telem_stage_d_ + tli;
+            telem_fused = true;
+        }
         k_route_f<<<dim3((RF_TILES + 3) / 4, RF_SPLIT), 512, 0, st_>>>(L.router8.q, L.router8.s, x_, m, rfpart_, rfcnt_, rlog_, gsel_, gw_,
                                                      gsh_, L.stats, L.gmap, L.groups, ctab(L), L.ndev, jobs_, jw_, njobs_,
-                                                     coldcnt_);
+                                                     coldcnt_, tdst, stepc_, tli, tfl);
         KCHK("k_route_f");
     } else {
     int RS = 4;  // router K split (33 row tiles alone would leave most SMs idle)
@@ -8723,7 +8863,7 @@ void Worker::moe(Layer& L, int m) {
     } else if (L.router8.q) { gemv_w8(L.router8, x_, H, rlog_, RROWS, m, st_); RS = 1; }
     else gemv_w16(L.router, x_, H, rlog_, RROWS, m, st_, RS, (size_t)MAXM * RROWS);
     if (RS == 1) nfs(rlog_, (size_t)m * RROWS, 0, 8);  // [i73-sm120] FLASH_NF_SITES
-    if (rv == 4 || (rv != 2 && m > 1)) {  // FLASH_ROUTE=1: the previous default (v4, route2 for m = 1)  // per-row top-10 blocks + one job-building block
+    if (rv == 4 || telem_mode_ > 0 || (rv != 2 && m > 1)) {  // FLASH_ROUTE=1: the previous default (v4, route2 for m = 1)  // per-row top-10 blocks + one job-building block
         k_topk_rows<<<m, NE, 0, st_>>>(rlog_, RS, gsel_, gw_, gsh_, L.stats);
         KCHK("k_topk_rows");
         sel_ok = true;
@@ -8741,6 +8881,7 @@ void Worker::moe(Layer& L, int m) {
     }
     }
     if (rt_ring_ && m <= kRtRows && sel_ok) rtrace(L, m);  // [disk-tier-r1]
+    if (telem_mode_ > 0 && telem_ring_d_ && sel_ok) telem_emit(L, m, false, telem_fused);
     epf_begin(L, m);  // [qfn2-pf-p1]
     struct EpfEnd { Worker* w; Layer* l; ~EpfEnd() { w->epf_end(*l); } } epf_end_guard{this, &L};
     if (dt_) {

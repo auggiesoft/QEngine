@@ -8494,6 +8494,27 @@ void qe_expert_cache_stats(void* p, long long* out) {
     memcpy(out, v, sizeof v);
 }
 
+// ======================================================= TIER 12 "telemetry": live CUDA-Graph-safe layer & expert telemetry
+int qe_telem_set(void* p, int mode) {
+    FE* e = (FE*)p;
+    if (!e || e->W.empty() || !e->W[0]) return -1;
+    e->drain();
+    e->W[0]->telem_set_mode(mode);
+    return e->W[0]->telem_mode();
+}
+int qe_telem_get_mode(void* p) {
+    FE* e = (FE*)p;
+    if (!e || e->W.empty() || !e->W[0]) return 0;
+    return e->W[0]->telem_mode();
+}
+int qe_telem_ptrs(void* p, void** ctrl_out, void** ring_out) {
+    FE* e = (FE*)p;
+    if (!e || e->W.empty() || !e->W[0] || !e->W[0]->telem_ctrl() || !e->W[0]->telem_ring()) return -1;
+    if (ctrl_out) *ctrl_out = const_cast<TelemCtrl*>(e->W[0]->telem_ctrl());
+    if (ring_out) *ring_out = const_cast<TelemRec*>(e->W[0]->telem_ring());
+    return 0;
+}
+
 int qe_last_reused(void* p) { return ((FE*)p)->last_reused; }
 int qe_last_slot(void* p) { FE* e = (FE*)p; return e->batch_api ? e->last_pf_slot : 0; }
 void qe_release(void* p, int slot) {
