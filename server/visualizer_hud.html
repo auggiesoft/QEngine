@@ -333,7 +333,7 @@
 
   <!-- 1. ENGINE CORE (WALLET) -->
   <section class="panel" style="grid-area:wallet">
-    <div class="phdr"><span class="pt">● ENGINE CORE · QENGINE 2.3</span><span class="pg" id="tgCore" style="color:var(--green)">● ACTIVE</span></div>
+    <div class="phdr"><span class="pt">● ENGINE CORE · QENGINE 2.4</span><span class="pg" id="tgCore" style="color:var(--green)">● ACTIVE</span></div>
     <div class="pbody">
       <div class="core-box">
         <div style="display:flex;justify-content:space-between;align-items:center">
@@ -783,7 +783,7 @@ function ingestFrame(d) {
   // Seed initial trace lines on first load from real stats
   if (D.trace.length < 14 && D.steps > 0) {
     const seed = [
-      ['boot', C.cyan,   `QEngine 2.3.0 · A-INT6 TP2 NV4 NVLink`],
+      ['boot', C.cyan,   `QEngine 2.4.0 · A-INT6 TP2 NV4 NVLink · 32 SLOTS`],
       ['vram', C.green,  `10,496 routed experts · hit ${(D.ec.dec_hit_pct ?? 100).toFixed(1)}%`],
       ['step', C.white,  `mean step ${(D.stepUs/1000).toFixed(2)} ms · DFlash2 ${D.dflash.toFixed(2)}×`],
       ['ple',  C.cyan,   `L01 Engram gate ${(D.layerGate[1]*100).toFixed(1)}% · ${Math.round(D.layerLat[1])} µs`],
@@ -1174,8 +1174,8 @@ function drawTorus(t) {
   }
 
   const R = 1, r = 0.93;
-  const spinSpeed = 11 + Math.min(28, D.tps * 0.05);
-  const spin = -t * (spinSpeed * Math.PI / 180);
+  const spinDegRaw = SNAP ? 46.2 : anim.torusDeg;
+  const spin = -spinDegRaw * (Math.PI / 180);
   const tiltY = -0.68, tiltX = 0.12;
   const padL = 44, padR = 18, padT = 34, padB = 68;
   const cx = padL + (w - padL - padR) * 0.50;
@@ -1268,7 +1268,7 @@ function drawTorus(t) {
   ctx.restore();
 
   // HUD chrome overlays inside Torus panel
-  const spinDeg = ((143.2 - t * spinSpeed) % 360 + 360) % 360;
+  const spinDeg = ((143.2 - spinDegRaw) % 360 + 360) % 360;
   ft(ctx, 'MOE NEURAL TORUS', 14, 16, C.white, 10, 700);
   ft(ctx, '1,650 STRANDS · 40 LAYER SECTORS · 10,240 EXPERTS', 14, 29, C.dim, 8, 600);
   ft(ctx, `SPIN ${spinDeg.toFixed(1)}° · NV4 LOCK`, w - 14, 16, C.dim, 8.5, 600, 'right');
@@ -1412,8 +1412,8 @@ function drawPhase(t) {
   }
   ctx.restore();
 
-  // Flowing golden field lines
-  ctx.save(); ctx.setLineDash([7, 6]); ctx.lineDashOffset = -t * (30 + D.tps * 0.12);
+  // Flowing golden field lines (monotonically integrated dash offset — never jumps backward)
+  ctx.save(); ctx.setLineDash([7, 6]); ctx.lineDashOffset = -(SNAP ? 126 : anim.phaseDash);
   ctx.strokeStyle = 'rgba(255,210,63,0.82)'; ctx.lineWidth = 1.4;
   for (const lat of [-0.45, -0.18, 0.18, 0.45]) {
     ctx.beginPath();
@@ -1886,10 +1886,23 @@ function togglePoster() {
 
 /* ================= ANIMATION LOOP ================= */
 const tStart = performance.now();
+let lastFrameMs = tStart;
+const anim = { smoothTps: 0, torusDeg: 0, phaseDash: 0 };
 let txTop = 0, txBot = 0;
 
 function renderAll(now) {
+  const dt = SNAP ? 0 : clamp((now - lastFrameMs) / 1000, 0, 0.05);
+  lastFrameMs = now;
   const t = SNAP ? 4.2 : (now - tStart) / 1000;
+
+  // Integrate angular velocity & field-line phase smoothly via dt (monotonically forward, never whips backward when tok/s drops)
+  if (!SNAP && dt > 0) {
+    anim.smoothTps += (D.tps - anim.smoothTps) * Math.min(1, dt * 2.5);
+    const degPerSec = 11 + Math.min(28, anim.smoothTps * 0.05);
+    anim.torusDeg += dt * degPerSec;
+    anim.phaseDash += dt * (30 + anim.smoothTps * 0.12);
+  }
+
   document.getElementById('hdrClock').textContent = utcShort() + ' UTC';
   drawTorus(t);
   drawWalk();
@@ -1900,10 +1913,11 @@ function renderAll(now) {
   drawEdge();
 
   if (!SNAP) {
+    const scale = dt > 0 ? dt * 60 : 1;
     const topEl = document.getElementById('topTickerTrack');
     const botEl = document.getElementById('botTickerTrack');
-    if (topEl && topEl.scrollWidth > 0) { txTop = (txTop + 0.85) % (topEl.scrollWidth / 2); topEl.style.transform = `translateX(${-txTop}px)`; }
-    if (botEl && botEl.scrollWidth > 0) { txBot = (txBot + 1.05) % (botEl.scrollWidth / 2); botEl.style.transform = `translateX(${-txBot}px)`; }
+    if (topEl && topEl.scrollWidth > 0) { txTop = (txTop + 0.85 * scale) % (topEl.scrollWidth / 2); topEl.style.transform = `translateX(${-txTop}px)`; }
+    if (botEl && botEl.scrollWidth > 0) { txBot = (txBot + 1.05 * scale) % (botEl.scrollWidth / 2); botEl.style.transform = `translateX(${-txBot}px)`; }
     requestAnimationFrame(renderAll);
   }
 }
