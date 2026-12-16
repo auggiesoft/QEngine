@@ -883,9 +883,24 @@ struct FE {
     std::list<Conv> convs;
     HostPool hpool;
     size_t budget = 0;            // FLASH_KV_ARCHIVE_GB (host bytes of all archives)
+    int archive_min = 0;          // FLASH_ARCHIVE_MIN_TOKENS (0: archive all; > 0: skip shorter idle conversations)
     std::list<Pin> pins;          // pinned system-end prefixes (FLASH_PREFIX_GB; needs the archive)
     size_t pin_budget = 0, pin_used = 0;
     long long n_pin = 0, n_pin_hit = 0, n_pin_drop = 0;
+    int pinned_prefix_len(const Slot& q) const {
+        if (!q.conv || pins.empty()) return 0;
+        const int n = (int)q.hist.size();
+        int best = 0;
+        for (const auto& x : pins) {
+            const int P = (int)x.toks.size();
+            if (x.steer != q.conv->steer || P <= best || P > n) continue;
+            if (std::equal(x.toks.begin(), x.toks.end(), q.hist.begin())) best = P;
+        }
+        return best;
+    }
+    bool arch_skip(const Slot& q) const {
+        return q.conv && kve::skip_archive(archive_min, (int)q.hist.size(), pinned_prefix_len(q), q.paused, q.conv->parked > 0);
+    }
     // archive bytes in use: the host pool minus the pinned prefixes (their own budget)
     size_t aused() const { const size_t u = hpool.used(); return u > pin_used ? u - pin_used : 0; }
     // ckpt_keep: states per conversation, 6 -> 3 with the prompt-end state ([qfn-ttft-pe]): the system end, the
@@ -1548,14 +1563,16 @@ struct FE {
         Slot& q = sl[s];
         if (q.conv) {
             const double idle = q.conv->t_used > 0 ? (now_ms() / 1e3 - q.conv->t_used) : -1;
-            if (write && budget && !q.synced) sync(s);
+            const int pin_len = archive_min > 0 ? pinned_prefix_len(q) : 0;
+            const bool skip_short = kve::skip_archive(archive_min, (int)q.hist.size(), pin_len, q.paused, q.conv->parked > 0);
+            if (write && budget && !q.synced && !skip_short) sync(s);
             Conv* c = q.conv;
             c->slot = -1;
-            const bool part = budget && !q.synced && !q.fault;
+            const bool part = budget && !q.synced && !q.fault && !skip_short;
             // states past the archived rows serve no restore once it left the slot (ck_usable / end_usable need the rows):
             // KV in RAM, its rows may have been dropped while resident (drop_rows) and the write just failed
             if (part) kve::cut(*c, c->kv_n);
-            const bool keep_it = budget && kve::reachable(*c);
+            const bool keep_it = budget && !skip_short && kve::reachable(*c);
             const int id = c->id, prio = c->prio, kept = c->kv_n;
             const size_t u0 = hpool.used();
             if (dk && keep_it && q.synced && !q.fault) dk_enqueue(*c, false);
@@ -1570,10 +1587,14 @@ struct FE {
             // one line per release (default; qe_conv_list has the whole picture); a loss the archive lines above already
             // reported is not printed twice, and with the archive off a reused slot is no event
             if (why && budget && !(part && !keep_it)) {
-                char it[24] = "n/a";
+                char it[24] = "n/a", tail_s[40] = "";
                 if (idle >= 0) snprintf(it, sizeof it, "%.1f s", idle);
-                fprintf(stderr, "[qflash] slot %d released: conversation %d, %zu tokens, idle %s -> %s (%s)\n", s, id,
-                        q.hist.size(), it, !keep_it ? "lost" : part ? "archive, earlier state only" : "archive", why);
+                if (skip_short && pin_len > 0)
+                    snprintf(tail_s, sizeof tail_s, " (%zu past pin)", q.hist.size() > (size_t)pin_len ? q.hist.size() - (size_t)pin_len : 0);
+                fprintf(stderr, "[qflash] slot %d released: conversation %d, %zu tokens%s, idle %s -> %s (%s)\n", s, id,
+                        q.hist.size(), tail_s, it,
+                        !keep_it ? (skip_short ? "skipped (< FLASH_ARCHIVE_MIN_TOKENS)" : "lost") : part ? "archive, earlier state only" : "archive",
+                        why);
             }
         }
         n_slot_evict++;
@@ -1670,21 +1691,24 @@ struct FE {
             Slot& q = sl[i];
             const bool by_ss = ss_only && (ram || (t - q.idle_ms) / 1000.0 < 30.0);  // leaves only for the state-block rule (bounded)
             if (by_ss && n_ss >= 1) continue;
-            if (ram) {  // [dyn-slots-r2fix] (review M2 / M1) checked before the write: the copy survives (room for one more of its
+            const bool skip_short = arch_skip(q);
+            if (ram && !skip_short) {  // [dyn-slots-r2fix] (review M2 / M1) checked before the write: the copy survives (room for one more of its
                 // size), and a write above the request-path cap is left to pre_archive's chunks (it leaves on a later pass, synced)
                 size_t need = 0, need_card = 0;
                 write_need(i, need, need_card);
                 const bool fits = slotp::copy_fits(aused(), copy_have(*q.conv), q.synced ? 0 : need, 0, eff_budget());
                 if (!slotp::ram_reclaim_may(by_ss, n_ss, host_press, fits, q.synced, (long long)need_card, write_cap())) continue;
             }
-            bool written = q.synced || sync(i, 1 << 30, true, pressure ? ROOM_OLDER : ROOM_NONE);
+            bool written = !skip_short && (q.synced || sync(i, 1 << 30, true, pressure ? ROOM_OLDER : ROOM_NONE));
             if (!q.conv) continue;
-            if (!written && now1[i]) continue;  // taken before its wait: it leaves only with its archive copy (review M1)
-            if (!written && q.conv->parked > 0) continue;  // a parked reply leaves only with its copy (qfn_park_review M1)
-            if (!written) {  // it does not fit: it stays in VRAM, or it is the first refused one and leaves anyway (any conversation)
-                if (!refused.leaves(pressure)) continue;
-            } else if (!q.synced || !q.conv->end || q.conv->toks.size() != q.hist.size()) {
-                continue;  // (no end state)
+            if (!skip_short) {
+                if (!written && now1[i]) continue;  // taken before its wait: it leaves only with its archive copy (review M1)
+                if (!written && q.conv->parked > 0) continue;  // a parked reply leaves only with its copy (qfn_park_review M1)
+                if (!written) {  // it does not fit: it stays in VRAM, or it is the first refused one and leaves anyway (any conversation)
+                    if (!refused.leaves(pressure)) continue;
+                } else if (!q.synced || !q.conv->end || q.conv->toks.size() != q.hist.size()) {
+                    continue;  // (no end state)
+                }
             }
             if (!n) drain();  // (the single-step path may have a step launched ahead: the compaction below can move its region)
             toks += (int)q.hist.size();
@@ -3247,8 +3271,8 @@ struct FE {
             static const double t_warm = env_double("FLASH_DYN_WARM_S", env_double("FLASH_EC_RECLAIM_SS_S", 10.0));
             static const long long warm_tok = env_int("FLASH_DYN_WARM_TOKENS", 4096);
             std::vector<slotp::SlotView> v = slot_views({}, t / 1e3);
-            for (int i = 0; i < (int)sl.size(); i++)  // (whole copies and paused / un-released slots are not candidates)
-                if (sl[i].synced || sl[i].paused || sl[i].idle_ms <= 0) v[i].active = true;
+            for (int i = 0; i < (int)sl.size(); i++)  // (whole copies and paused / un-released / short slots are not candidates)
+                if (sl[i].synced || sl[i].paused || sl[i].idle_ms <= 0 || arch_skip(sl[i])) v[i].active = true;
             s = slotp::prearch_pick(v, t_warm, warm_tok);
             if (s < 0) return;
             size_t need = 0, need_card = 0;
@@ -5989,6 +6013,7 @@ void* qe_create(const char* model_dir, const char* devices, int max_t, const cha
         e->batch_api = env_int("FLASH_BATCH", 1);
         e->max_pf = e->batch_api ? std::max(1, std::min(Worker::PFSEG_MAX, env_int("FLASH_MAX_PREFILLS", 8))) : 1;
         const bool pin = env_int("FLASH_ARCHIVE_PINNED", 1);
+        e->archive_min = std::max(0, env_int("FLASH_ARCHIVE_MIN_TOKENS", 0));
         // pinned system prefixes: their own host budget next to the archive's (0: off)
         const double pgb = e->pref_gb();  // (host-RAM plan; default 8, FLASH_PREFIX_GB wins)
         e->pin_budget = e->budget && pgb > 0 ? (size_t)(pgb * 1e9) : 0;
@@ -6014,9 +6039,11 @@ void* qe_create(const char* model_dir, const char* devices, int max_t, const cha
         if (e->budget && pin)
 #endif
             e->hpool.start(e->budget + e->pin_budget, (size_t)std::max(16, env_int("FLASH_ARCHIVE_SLAB_MB", 128)) << 20, (size_t)(head * 1e9));
-        fprintf(stderr, "[qflash] %zu sequence slots over a pool of %d periods; archive: %.1f GB host budget%s, checkpoints every %d tokens, "
+        char amin_s[48] = "";
+        if (e->archive_min > 0) snprintf(amin_s, sizeof amin_s, ", min %d tokens", e->archive_min);
+        fprintf(stderr, "[qflash] %zu sequence slots over a pool of %d periods; archive: %.1f GB host budget%s%s, checkpoints every %d tokens, "
                 "pinned system prefixes %.1f GB\n", e->sl.size(), e->np, e->budget / 1e9, pin ? " (pinning in the background)" : " (pageable)",
-                e->ckpt_every, e->pin_budget / 1e9);
+                amin_s, e->ckpt_every, e->pin_budget / 1e9);
         if (e->batch_api && e->sl.size() > 1)  // [dyn-slots-r1]
             fprintf(stderr, "[qflash] dynamic slots: max %zu, %d claimed at start%s\n", e->sl.size(), e->claimed_n(),
                     env_int("FLASH_DYN_SLOTS", 1) == 0 ? " (FLASH_DYN_SLOTS=0: a new conversation takes a fresh slot first, as 2.0)"
@@ -6355,20 +6382,24 @@ static int acquire_slot(FE* e, int n, const std::vector<int>& protect) {
             // in VRAM), whichever is larger, and a write above FLASH_DYN_WRITE_MB per card is not taken on this request's path:
             // the new conversation grows, the idle one leaves later through pre_archive's chunks / the reclaim
             size_t need = 0, need_card = 0;
-            if (!whole()) e->write_need(c.v_cold, need, need_card);
-            const bool fits = slotp::copy_fits(e->aused(), q.conv ? FE::copy_have(*q.conv) : 0, need, e->incoming_bytes(n), e->eff_budget());
-            const slotp::Why pre = slotp::reuse_precheck(fits, whole() ? 0 : (long long)need_card, e->write_cap());
-            if (pre != slotp::Why::NONE) {
-                in.no_reuse = pre;
-                o = slotp::decide(in);
-            } else if (!whole()) {
-                const double t0 = FE::now_ms();
-                if (c.v_cold == e->cs) e->drain();
-                e->sync(c.v_cold, 1 << 30, true, FE::ROOM_NONE);  // (rows written before a refused state stay archived)
-                ms_write = FE::now_ms() - t0;
-                if (!whole()) {
-                    in.no_reuse = slotp::Why::WRITE_REFUSED;
+            if (e->arch_skip(q)) {
+                // short idle conversation below FLASH_ARCHIVE_MIN_TOKENS: reuse its slot directly without an archive write
+            } else {
+                if (!whole()) e->write_need(c.v_cold, need, need_card);
+                const bool fits = slotp::copy_fits(e->aused(), q.conv ? FE::copy_have(*q.conv) : 0, need, e->incoming_bytes(n), e->eff_budget());
+                const slotp::Why pre = slotp::reuse_precheck(fits, whole() ? 0 : (long long)need_card, e->write_cap());
+                if (pre != slotp::Why::NONE) {
+                    in.no_reuse = pre;
                     o = slotp::decide(in);
+                } else if (!whole()) {
+                    const double t0 = FE::now_ms();
+                    if (c.v_cold == e->cs) e->drain();
+                    e->sync(c.v_cold, 1 << 30, true, FE::ROOM_NONE);  // (rows written before a refused state stay archived)
+                    ms_write = FE::now_ms() - t0;
+                    if (!whole()) {
+                        in.no_reuse = slotp::Why::WRITE_REFUSED;
+                        o = slotp::decide(in);
+                    }
                 }
             }
             if (ms_write >= 0 && count) {  // (review L3) the on-path write time
@@ -6580,7 +6611,7 @@ static int start_begin(void* p, const int* ids, int n, int k, unsigned long long
         l_ck = true;  // (s.st: a checkpoint of s.c, forked into the new conversation)
         if (y < 0) {  // no other slot (e.g. FLASH_MAX_SEQS=1): in place, the slot's conversation stays archived only
             if (e->sl[x].active) return e->hold = nullptr, -1;
-            if (e->budget && !e->sl[x].synced) e->sync(x);
+            if (e->budget && !e->sl[x].synced && !e->arch_skip(e->sl[x])) e->sync(x);
             y = x;
             if (!e->ensure_region(y, n, {y})) return e->hold = nullptr, -1;
             e->bind(y);
@@ -9328,7 +9359,7 @@ int qe_archive_more(void* p, long long budget) {
     if (qe_hostmem::deficit() || qe_memp::holding()) return 2;  // (or host memory pressure: host_pressure.h stage >= 1)
     for (int s = 0; s < (int)e->sl.size(); s++) {
         Slot& q = e->sl[s];
-        if (!q.conv || q.synced || q.active) continue;
+        if (!q.conv || q.synced || q.active || e->arch_skip(q)) continue;
         if (s == e->cs) e->drain();
         const int hn = q.hist.size();
         if (q.conv->kv_n < hn) {
