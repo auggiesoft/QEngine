@@ -519,7 +519,12 @@ const D = {
   ec: { dec_hit_pct: 100.0, misses_per_step: 0, cold_groups: 0, resident_groups: 0, copies: 0 },
   gpus: [],
   kvUsed: 0,
+  kvReserved: 0,
   kvPool: 2000896,
+  archRamGb: 0,
+  archCount: 0,
+  slotsActive: 0,
+  slotsMax: 32,
   sessGen: 0,
   sessPrompt: 0,
   // Per-layer live metrics (40)
@@ -892,7 +897,28 @@ function ingestStats(st) {
     D.sessGen = st.session.gen_tokens || D.sessGen;
     D.sessPrompt = st.session.prompt_tokens || D.sessPrompt;
   }
-  if (st.kv) {
+  if (st.records && st.records.peak_tok_s > D.peakTps) {
+    D.peakTps = st.records.peak_tok_s;
+  }
+  const en = st.engine;
+  if (en && en.pool_tokens) {
+    D.kvPool = en.pool_tokens;
+    let held = 0, resv = 0, actSlots = 0;
+    for (const sl of (en.slots || [])) {
+      if (!sl.cap) continue;
+      resv += sl.cap;
+      held += sl.pos || 0;
+      if (sl.active) actSlots++;
+    }
+    D.kvUsed = held;
+    D.kvReserved = resv;
+    D.slotsActive = actSlots;
+    D.slotsMax = (en.slots_dynamic && en.slots_dynamic.max) || (en.slots ? en.slots.length : 32);
+    if (en.archives) {
+      D.archRamGb = (en.archives.ram_bytes || 0) / 1073741824;
+      D.archCount = en.archives.ram || 0;
+    }
+  } else if (st.kv) {
     D.kvUsed = st.kv.used_tokens || 0;
     D.kvPool = st.kv.pool_tokens || D.kvPool;
   }
@@ -1009,7 +1035,8 @@ function updateDOM() {
   document.getElementById('fgStepMs').textContent = `${(D.stepUs/1000).toFixed(2)} MS`;
   document.getElementById('fgG0').textContent = g0 ? `${(g0.mem/1073741824).toFixed(1)}G · ${g0.temp}°C` : '—';
   document.getElementById('fgG1').textContent = g1 ? `${(g1.mem/1073741824).toFixed(1)}G · ${g1.temp}°C` : '—';
-  document.getElementById('fgKv').textContent = `${fmtK(D.kvUsed)} / ${(D.kvPool/1e6).toFixed(2)}M`;
+  const kvPct = D.kvPool > 0 ? (100 * D.kvUsed / D.kvPool) : 0;
+  document.getElementById('fgKv').textContent = `${fmtK(D.kvUsed)} / ${(D.kvPool/1e6).toFixed(2)}M (${kvPct.toFixed(0)}%)`;
   document.getElementById('fgPin').textContent = `${(D.resCounts[2]||0).toLocaleString()} / 10.2K`;
   document.getElementById('fgHost').textContent = `${hostN.toLocaleString()} (${(D.ec.misses_per_step||0).toFixed(1)}/st)`;
   document.getElementById('fgSess').textContent = `${fmtK(D.sessGen)} gen · ${fmtK(D.sessPrompt)} in`;
@@ -1045,7 +1072,8 @@ function updateTickers() {
     `<span style="color:#b0c0d8">NV4 NVLINK P2P <span style="color:${C.green}">52.5 GB/S</span></span>`,
     `<span style="color:#b0c0d8">GPU0 <span style="color:${C.white}">${g0 ? `${(g0.mem/1073741824).toFixed(1)} GiB · ${Math.round(g0.power)}W · ${g0.temp}°C` : '—'}</span></span>`,
     `<span style="color:#b0c0d8">GPU1 <span style="color:${C.white}">${g1 ? `${(g1.mem/1073741824).toFixed(1)} GiB · ${Math.round(g1.power)}W · ${g1.temp}°C` : '—'}</span></span>`,
-    `<span style="color:#b0c0d8">KV POOL <span style="color:${C.yellow}">${fmtK(D.kvUsed)} / ${(D.kvPool/1e6).toFixed(2)}M TOK</span></span>`,
+    `<span style="color:#b0c0d8">KV POOL <span style="color:${C.yellow}">${fmtK(D.kvUsed)} / ${(D.kvPool/1e6).toFixed(2)}M TOK (${(D.kvPool>0?100*D.kvUsed/D.kvPool:0).toFixed(1)}%)</span></span>`,
+    `<span style="color:#b0c0d8">ARCHIVE <span style="color:${C.green}">${D.archRamGb.toFixed(1)} GiB (${D.archCount})</span></span>`,
     `<span style="color:#b0c0d8">ENGRAMS <span style="color:${C.cyan}">20.8 GB PINNED RAM</span></span>`,
     `<span style="color:#b0c0d8">COLD TAIL &lt;1% = ${D.coldUnder1Pct.toFixed(1)}% OF EXPERTS</span>`,
   ].join(' <span>·</span> ');
