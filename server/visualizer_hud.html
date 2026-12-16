@@ -1,0 +1,1949 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>QWEN4-35B-A3B // NEURAL ENGINE HUD</title>
+<style>
+  :root {
+    --bg: #070d18;
+    --panel: #0a1220;
+    --line: #1f2b40;
+    --text: #e2e8f2;
+    --dim: #5d6b82;
+    --green: #3cf08f;
+    --red: #ff3557;
+    --yellow: #ffd23f;
+    --cyan: #8fe3ff;
+    --blue: #5b8cff;
+    --purple: #9f7bff;
+    --orange: #ff9b1f;
+    --white: #f2f6ff;
+    --navy: #1b2a4a;
+    --rose: #e79bb0;
+    --salmon: #ff6b6b;
+    --mono: ui-monospace, "JetBrains Mono", "IBM Plex Mono", "Cascadia Code", Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  body.poster-mode { overflow-y: auto; overflow-x: hidden; }
+
+  /* Full-screen 16:9 war-room grid (default) */
+  #stage {
+    width: 100vw;
+    height: 100vh;
+    background: var(--bg);
+    display: grid;
+    grid-template-columns: 1.05fr 1.25fr 1.25fr 1.05fr;
+    grid-template-rows: 50px 22px 1.05fr 1.05fr 1.55fr 1.55fr 1.48fr 22px;
+    grid-template-areas:
+      "header header header header"
+      "feed   feed   feed   feed"
+      "wallet book   book   phase"
+      "bow    ask    ask    phase"
+      "torus  torus  trades trades"
+      "torus  torus  quant  quant"
+      "edge   edge   flip   fills"
+      "foot   foot   foot   foot";
+    gap: 5px;
+    padding: 5px;
+    position: relative;
+  }
+
+  /* Optional 4:5 vertical poster artboard (matches original 1080x1350 layout) */
+  body.poster-mode #stage {
+    width: 1080px;
+    height: 1350px;
+    margin: 0 auto;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-rows: 52px 22px 162px 162px 294px 294px 292px 20px;
+    gap: 6px;
+  }
+  body.poster-mode .hdr { gap: 8px; padding: 0 7px; }
+  body.poster-mode .hdr-title { font-size: 13.5px; letter-spacing: 0.6px; }
+  body.poster-mode .phdr { font-size: 8.5px; letter-spacing: 0.85px; padding: 0 7px; }
+  body.poster-mode .trace-box { line-height: 1.50; }
+
+  /* Subtle CRT scanline sheen */
+  .scanlines {
+    position: absolute; inset: 0; pointer-events: none; z-index: 20;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,0.14) 0px, rgba(0,0,0,0.14) 1px, transparent 1px, transparent 3px);
+  }
+
+  /* Golden bezier leader curve from Torus to Live Routing Events */
+  #leaderSvg {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 15;
+  }
+
+  /* Header Bar */
+  .hdr {
+    grid-area: header;
+    display: flex; flex-wrap: nowrap; align-items: center; gap: 12px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    min-width: 0;
+  }
+  .logo-box {
+    width: 34px; height: 34px; border-radius: 5px; flex-shrink: 0;
+    background: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%);
+    color: var(--white); display: flex; align-items: center; justify-content: center;
+    font-weight: 800; font-size: 13px; letter-spacing: 1px;
+    box-shadow: 0 0 14px rgba(59,130,246,0.35);
+  }
+  .hdr-id { flex: 1; min-width: 0; overflow: hidden; }
+  .hdr-sub1 {
+    font-size: 8.5px; color: var(--dim); letter-spacing: 1.1px; font-weight: 600;
+    display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden;
+  }
+  .pill-blue {
+    background: #0d2a4a; color: var(--cyan); border: 1px solid var(--blue);
+    padding: 0 5px; letter-spacing: 0.9px; font-weight: 700; flex-shrink: 0;
+  }
+  .hdr-title { font-size: 15.5px; font-weight: 700; letter-spacing: 1px; white-space: nowrap; line-height: 1.15; }
+  .hdr-sub2 {
+    font-size: 8px; color: var(--dim); letter-spacing: 1px; font-weight: 600;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .hdr-nav { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .nav-btn {
+    appearance: none; text-decoration: none; cursor: pointer;
+    font-family: var(--mono); font-size: 9px; font-weight: 700; letter-spacing: 0.8px;
+    color: var(--dim); background: rgba(255,255,255,0.02);
+    border: 1px solid var(--line); padding: 3px 6px; white-space: nowrap;
+    transition: all 0.12s;
+  }
+  .nav-btn:hover { color: var(--white); border-color: var(--blue); background: rgba(91,140,255,0.12); }
+  .nav-btn.on { color: var(--cyan); border-color: var(--cyan); background: rgba(143,227,255,0.12); }
+  .nav-btn.fast { color: var(--green); border-color: var(--green); background: rgba(60,240,143,0.12); }
+  .nav-btn.full { color: var(--yellow); border-color: var(--yellow); background: rgba(255,210,63,0.12); }
+
+  .hstat { display: flex; flex-direction: column; min-width: 0; flex-shrink: 0; }
+  .hstat .hk {
+    font-size: 8.5px; color: var(--dim); letter-spacing: 1.6px; font-weight: 600;
+    display: flex; align-items: center; gap: 4px; white-space: nowrap;
+  }
+  .hstat .hv { font-size: 15px; color: var(--white); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .spot-tag { background: #1db954; color: #05100a; font-size: 7px; font-weight: 800; padding: 0 3px; letter-spacing: 0.8px; }
+  .spot-tag.idle { background: var(--blue); color: var(--white); }
+  .hdiv { width: 1px; height: 32px; background: var(--line); flex-shrink: 0; }
+  .hclock { text-align: right; flex-shrink: 0; }
+  .hclock .tm { font-size: 15.5px; color: var(--white); font-weight: 700; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
+  .hclock .wr { font-size: 8.5px; display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
+  .badge-red { border: 1px solid var(--red); background: rgba(255,53,87,0.22); color: #ff7a8a; padding: 0 4px; letter-spacing: 1px; font-weight: 700; }
+  .badge-grn { border: 1px solid var(--green); background: rgba(60,240,143,0.18); color: var(--green); padding: 0 4px; letter-spacing: 1px; font-weight: 700; }
+
+  /* Tickers */
+  .ticker-bar {
+    display: flex; align-items: stretch;
+    border: 1px solid var(--line); background: var(--panel); min-width: 0; overflow: hidden;
+  }
+  .live-pill {
+    background: var(--red); color: var(--white); font-size: 9.5px; padding: 0 8px;
+    font-weight: 700; letter-spacing: 1.8px; display: flex; align-items: center; flex-shrink: 0;
+  }
+  .live-pill.idle { background: #1b3660; color: var(--cyan); }
+  .ticker-mask { overflow: hidden; flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; }
+  .ticker-track { display: inline-flex; will-change: transform; white-space: nowrap; }
+  .ticker-row {
+    display: inline-flex; align-items: center; gap: 10px; padding-right: 36px;
+    white-space: nowrap; font-weight: 700; letter-spacing: 1.6px; font-size: 10px;
+  }
+
+  /* Panels */
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    display: flex; flex-direction: column;
+    min-width: 0; min-height: 0; overflow: hidden;
+  }
+  .phdr {
+    display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: center;
+    gap: 8px; padding: 0 8px; height: 21px; flex-shrink: 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 9px; letter-spacing: 1.3px; color: var(--white); font-weight: 700;
+  }
+  .phdr .pt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .phdr .pg {
+    color: #e88898; font-weight: 600; letter-spacing: 0.7px; font-size: 8px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    animation: tagPulse 2.4s ease-in-out infinite;
+  }
+  @keyframes tagPulse { 0%,100% { opacity: 0.45; } 50% { opacity: 1; } }
+  .pbody { flex: 1; min-width: 0; min-height: 0; overflow: hidden; position: relative; }
+  .pbody canvas { display: block; width: 100%; height: 100%; }
+
+  /* Chips */
+  .chip {
+    display: inline-block; padding: 0 4px; font-weight: 700; font-size: 8.5px;
+    letter-spacing: 0.9px; white-space: nowrap; line-height: 13px; border: 1px solid currentColor;
+  }
+
+  /* Engine Core (Wallet slot) */
+  .core-box {
+    padding: 6px 9px; font-size: 9.5px; color: var(--dim);
+    height: 100%; display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .core-big {
+    font-size: 27px; color: var(--green); font-weight: 700; line-height: 1.02;
+    letter-spacing: -1.2px; text-shadow: 0 0 12px rgba(60,240,143,0.42);
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .core-sub {
+    color: var(--white); font-weight: 700; font-size: 9.5px;
+    padding-bottom: 4px; border-bottom: 1px dashed #24324a; white-space: nowrap;
+  }
+  .core-kpis { display: flex; gap: 14px; }
+  .core-kpis .ck { font-size: 8px; letter-spacing: 1px; font-weight: 600; color: var(--dim); }
+  .core-kpis .cv { font-size: 14px; font-weight: 700; color: var(--white); font-variant-numeric: tabular-nums; }
+
+  /* Edge Zones right strip inside Z-score panel */
+  .ez-col {
+    width: 22%; flex-shrink: 0; margin: 5px 5px 5px 2px;
+    border: 1px solid var(--line); padding: 4px 6px;
+    display: flex; flex-direction: column; justify-content: space-evenly;
+    text-align: center; font-size: 8px; color: var(--dim); letter-spacing: 0.9px; font-weight: 600;
+  }
+  .ez-val { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 1px; }
+
+  /* Phase Portrait lower stats */
+  .dir-stats {
+    padding: 5px 9px 6px; font-size: 10px; color: var(--text);
+    border-top: 1px solid var(--line); flex-shrink: 0;
+  }
+  .dir-row { display: flex; justify-content: space-between; line-height: 1.48; font-size: 10px; }
+  .dir-row b { font-variant-numeric: tabular-nums; }
+
+  /* Live Routing Event Cards (Trades slot) */
+  .ev-wrap { display: flex; height: 100%; min-height: 0; }
+  .ev-rail { width: 16px; flex-shrink: 0; position: relative; }
+  .ev-rail-line { position: absolute; left: 7px; top: 8px; bottom: 8px; width: 1px; background: var(--line); }
+  .ev-list {
+    flex: 1; min-width: 0; display: flex; flex-direction: column;
+    padding: 4px 6px 4px 0; gap: 3px; overflow: hidden;
+  }
+  .ev-card {
+    flex: 1; min-height: 0; padding: 2px 7px; font-size: 9.5px; color: var(--text);
+    position: relative; display: flex; flex-direction: column; justify-content: center;
+    border: 1px solid var(--line); border-left-width: 3px;
+  }
+  .ev-top { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+  .ev-bot { display: flex; gap: 10px; margin-top: 1px; font-size: 8.5px; color: var(--dim); white-space: nowrap; }
+  .ev-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Decision Trace (Flip Log slot) */
+  .trace-box {
+    font-size: 9.5px; line-height: 1.36; padding: 5px 7px; height: 100%;
+    overflow: hidden; display: flex; flex-direction: column; justify-content: flex-start;
+  }
+  .tr-row { display: flex; gap: 6px; white-space: nowrap; }
+  .tr-ts { color: var(--white); width: 34px; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  .tr-vb { width: 62px; flex-shrink: 0; font-weight: 700; }
+  .tr-msg { overflow: hidden; text-overflow: ellipsis; flex: 1; }
+
+  /* Arrival Heat-Strip Grid (FillGrid slot) */
+  .fg-box {
+    padding: 3px 8px; font-size: 9px; color: var(--text); height: 100%;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .fg-matrix { background: #050811; padding: 2px 4px 2px 3px; position: relative; }
+  .fg-row { display: flex; align-items: center; gap: 3px; margin-bottom: 1px; }
+  .fg-row:last-child { margin-bottom: 0; }
+  .fg-lbl { width: 46px; color: var(--rose); font-size: 8px; font-weight: 700; letter-spacing: 0.4px; flex-shrink: 0; }
+  .fg-cells { display: flex; gap: 2px; flex: 1; min-width: 0; padding-right: 4px; }
+  .fg-cell { flex: 1; height: 7px; min-width: 0; background: #353b47; }
+  body.poster-mode .fg-cell { height: 10.5px; }
+  .fg-now { position: absolute; right: 3px; top: 2px; bottom: 2px; width: 2px; background: var(--yellow); }
+  .fg-kv { display: flex; justify-content: space-between; font-size: 8.5px; line-height: 1.24; }
+  body.poster-mode .fg-kv { font-size: 10px; line-height: 1.46; }
+  .fg-kv b { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <!-- HEADER -->
+  <header class="hdr">
+    <div class="logo-box">Q4</div>
+    <div class="hdr-id">
+      <div class="hdr-sub1">
+        <span>● TP2 NV4 NVLINK · A-INT6 6-BIT EXPERTS · DFLASH2 ADAPTIVE</span>
+        <span class="pill-blue" id="hdrChip">40 LAYERS · 10,240 EXPERTS · 2× RTX 3090 Ti</span>
+      </div>
+      <div class="hdr-title">
+        <span style="color:var(--blue)">qengine</span><span style="color:var(--dim)"> // </span><span style="color:var(--white)">QWEN4-35B-A3B NEURAL HUD</span>
+      </div>
+      <div class="hdr-sub2">LIVE CUDA-GRAPH TELEMETRY · 40×256 MOE ROUTER · THINK ↔ OUTPUT SPECIALIZATION · REAL DATA ONLY</div>
+    </div>
+
+    <div class="hdr-nav">
+      <a class="nav-btn" href="/viz" title="2D 40×256 Neural Observatory">2D VIZ</a>
+      <a class="nav-btn" href="/viz3d" title="WebGL2 3D Expert Manifold">3D</a>
+      <a class="nav-btn" href="/" title="QEngine Server Dashboard">SRV</a>
+      <button class="nav-btn" id="btnMode" onclick="cycleMode()" title="Cycle Telemetry Mode: OFF / FAST / FULL">FAST</button>
+      <button class="nav-btn" id="btnLayout" onclick="togglePoster()" title="Toggle 16:9 Fullscreen vs 4:5 Poster">4:5</button>
+    </div>
+
+    <div class="hdiv"></div>
+    <div class="hstat">
+      <span class="hk">DECODE <span id="hdrLiveTag" class="spot-tag">LIVE</span></span>
+      <span class="hv" id="hdrTps">0.0 t/s</span>
+    </div>
+    <div class="hstat">
+      <span class="hk">GPU STEP</span>
+      <span class="hv" id="hdrStep">0.0 ms</span>
+    </div>
+    <div class="hstat">
+      <span class="hk">DFLASH2</span>
+      <span class="hv" id="hdrDf">1.00×</span>
+    </div>
+    <div class="hstat">
+      <span class="hk">VRAM HIT</span>
+      <span class="hv" style="color:var(--green)" id="hdrHit">100.0%</span>
+    </div>
+    <div class="hdiv"></div>
+    <div class="hclock">
+      <div class="tm" id="hdrClock">00:00:00 UTC</div>
+      <div class="wr">
+        <span id="hdrPhaseBadge" class="badge-grn">IDLE</span>
+        <span style="color:var(--dim);letter-spacing:1.4px;font-weight:600" id="hdrGpuPwr">0W · 0°C</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- TOP LIVE TICKER -->
+  <div class="ticker-bar" style="grid-area:feed">
+    <span class="live-pill" id="livePill">● LIVE FEED</span>
+    <div class="ticker-mask">
+      <div class="ticker-track" id="topTickerTrack">
+        <div class="ticker-row" id="topTickerA">CONNECTING TO QENGINE LIVE TELEMETRY RING…</div>
+        <div class="ticker-row" id="topTickerB">CONNECTING TO QENGINE LIVE TELEMETRY RING…</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1. ENGINE CORE (WALLET) -->
+  <section class="panel" style="grid-area:wallet">
+    <div class="phdr"><span class="pt">● ENGINE CORE · QENGINE 2.3</span><span class="pg" id="tgCore" style="color:var(--green)">● ACTIVE</span></div>
+    <div class="pbody">
+      <div class="core-box">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span style="font-weight:600;font-size:9px;letter-spacing:0.3px" id="coreModel">A-INT6 · TP2 NV4 · 10.2K EXP</span>
+          <span class="chip" style="color:var(--blue);background:rgba(91,140,255,0.12)" id="coreModeChip">FAST</span>
+        </div>
+        <div>
+          <div style="letter-spacing:1.8px;font-weight:600;font-size:8.5px">TOTAL ROUTED ACTIVATIONS</div>
+          <div class="core-big" id="coreBig">0</div>
+        </div>
+        <div class="core-sub"><span style="color:var(--green)">▲</span> <span id="coreSub">PEAK 0.0 t/s · KV 0 / 2.00M</span></div>
+        <div class="core-kpis">
+          <div><div class="ck">GPU STEPS</div><div class="cv" id="coreSteps">0</div></div>
+          <div><div class="ck">ACTIVE EXP</div><div class="cv" style="color:var(--green)" id="coreAct">0</div></div>
+          <div><div class="ck">2×GPU PWR</div><div class="cv" id="corePwr">0W</div></div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;letter-spacing:0.8px;font-weight:600;font-size:9px">
+          <span>THINK / OUT RATIO <span style="color:var(--orange);font-weight:700" id="coreRatio">50.0%</span></span>
+          <span class="chip" style="color:var(--yellow);background:rgba(255,210,63,0.12)" id="corePhaseChip">IDLE</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. ROUTER ENTROPY Z-WALK (MODEL-BOOK) -->
+  <section class="panel" style="grid-area:book">
+    <div class="phdr"><span class="pt">◆ ROUTER ENTROPY &amp; STEP Z-SCORE</span><span class="pg" id="tgBook">● Z-SCORE +0.00σ</span></div>
+    <div class="pbody" style="display:flex">
+      <div style="flex:1;min-width:0;position:relative"><canvas id="cvWalk"></canvas></div>
+      <div class="ez-col">
+        <div style="color:var(--blue);letter-spacing:1.6px;font-weight:700;text-align:left">PHASE ZONES</div>
+        <div>THINK SPEC<div class="ez-val" style="color:var(--yellow)" id="ezThink">0</div></div>
+        <div>OUTPUT SPEC<div class="ez-val" style="color:var(--cyan)" id="ezOut">0</div></div>
+        <div>BALANCED<div class="ez-val" style="color:var(--white)" id="ezBal">0</div></div>
+        <div style="color:var(--dim)" id="ezRate">0.0 STEP/S</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. PHASE CONE (INVENTORY PHASE PORTRAIT) -->
+  <section class="panel" style="grid-area:phase">
+    <div class="phdr"><span class="pt">◆ LAYER PHASE CONE · THINK ↔ OUT</span><span class="pg" style="color:var(--red)" id="tgPhase">● LIVE</span></div>
+    <div class="pbody" style="display:flex;flex-direction:column">
+      <div style="flex:1 1 56%;min-height:0;position:relative"><canvas id="cvPhase"></canvas></div>
+      <div class="dir-stats">
+        <div style="color:var(--dim);font-size:9px">net specialization balance</div>
+        <div style="font-size:19px;color:var(--white);font-weight:700;line-height:1.15" id="phHeadline">BALANCED 1:1</div>
+        <div class="dir-row"><span>peak superstar</span><b id="phPeak">—</b></div>
+        <div class="dir-row"><span>think specialists</span><b style="color:var(--yellow)" id="phThPct">0.0%</b></div>
+        <div class="dir-row"><span>output specialists</span><b style="color:var(--cyan)" id="phOuPct">0.0%</b></div>
+        <div class="dir-row"><span>routing loop score</span><b id="phLoop">0.00</b></div>
+        <div style="color:var(--dim);font-size:8.5px;margin-top:4px">center = 1:1 balanced · edge = specialized</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. THINK vs OUT BOWTIE -->
+  <section class="panel" style="grid-area:bow">
+    <div class="phdr"><span class="pt">◆ DEPTH BOWTIE · THINK / OUT</span><span class="pg" style="color:var(--green)">● 40 LAYERS</span></div>
+    <div class="pbody"><canvas id="cvBow"></canvas></div>
+  </section>
+
+  <!-- 5. EXPERT POWER-LAW CURVE (ASK CURVE) -->
+  <section class="panel" style="grid-area:ask">
+    <div class="phdr"><span class="pt">◆ ROUTING CONCENTRATION · PARETO CURVE</span><span class="pg" id="tgAsk">● TOP 20% = 0.0% MASS</span></div>
+    <div class="pbody"><canvas id="cvPareto"></canvas></div>
+  </section>
+
+  <!-- 6. HERO 3D NEURAL SHELL TORUS -->
+  <section class="panel" style="grid-area:torus">
+    <div class="phdr"><span class="pt">◆ NEURAL SHELL · 40-LAYER MOE TORUS</span><span class="pg" id="tgTorus">● 10,240 EXPERTS · 0 COLD MISSES</span></div>
+    <div class="pbody"><canvas id="cvTorus"></canvas></div>
+  </section>
+
+  <!-- 7. LIVE ROUTING EVENTS (LIVE TRADES) -->
+  <section class="panel" style="grid-area:trades">
+    <div class="phdr"><span class="pt">◆ LIVE ROUTING EVENTS · HOTTEST LAYER FIRINGS</span><span class="pg" id="tgTrades">● TOP-8 MOE DISPATCH</span></div>
+    <div class="pbody">
+      <div class="ev-wrap">
+        <div class="ev-rail" id="evRail"><div class="ev-rail-line"></div></div>
+        <div class="ev-list" id="evList"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8. QUANT METRICS 2x2 -->
+  <section class="panel" style="grid-area:quant">
+    <div class="phdr"><span class="pt">◆ ENGINE TELEMETRY · THROUGHPUT &amp; LAYER BANDS</span><span class="pg" id="tgQuant">● P2P NVLINK SM STORES</span></div>
+    <div class="pbody"><canvas id="cvQuant"></canvas></div>
+  </section>
+
+  <!-- 9. STATISTICAL MANIFOLD 2x2 (EDGE SIGNIFICANCE) -->
+  <section class="panel" style="grid-area:edge">
+    <div class="phdr"><span class="pt">◆ MANIFOLD ANALYTICS · DISTRIBUTION &amp; RESIDENCY</span><span class="pg" id="tgEdge">● 10,240 EXPERTS LIVE</span></div>
+    <div class="pbody"><canvas id="cvEdge"></canvas></div>
+  </section>
+
+  <!-- 10. DECISION TRACE (FLIP LOG) -->
+  <section class="panel" style="grid-area:flip">
+    <div class="phdr"><span class="pt">◆ ROUTER TRACE · LIVE STREAM</span><span class="pg" style="color:var(--yellow)">● LIVE</span></div>
+    <div class="pbody"><div class="trace-box" id="traceBox"></div></div>
+  </section>
+
+  <!-- 11. LAYER ARRIVAL STRIP (FILL GRID) -->
+  <section class="panel" style="grid-area:fills">
+    <div class="phdr"><span class="pt">◆ KEY LAYER ARRIVALS · 22-TICK</span><span class="pg" style="color:#c8d0e0">● PLE + FULL-ATTN</span></div>
+    <div class="pbody">
+      <div class="fg-box">
+        <div>
+          <div class="fg-matrix" id="fgMatrix"></div>
+          <div style="display:flex;justify-content:space-between;color:var(--dim);font-size:8.5px;margin:2px 0 4px 46px">
+            <span>−9s</span><span>now</span>
+          </div>
+        </div>
+        <div>
+          <div style="color:#9aa8c0;font-weight:600;font-size:9px">LIVE THROUGHPUT · ACTIVE</div>
+          <div style="display:flex;color:var(--white);font-size:14.5px;font-weight:700;margin:2px 0 4px;font-variant-numeric:tabular-nums">
+            <span style="flex:1" id="fgTps1">0.0 T/S</span>
+            <span style="flex:1;text-align:right;color:var(--cyan)" id="fgStepMs">0.0 MS</span>
+          </div>
+        </div>
+        <div style="border-top:1px dashed var(--line);padding-top:4px">
+          <div class="fg-kv"><span>GPU 0 VRAM / Temp</span><b id="fgG0">—</b></div>
+          <div class="fg-kv"><span>GPU 1 VRAM / Temp</span><b id="fgG1">—</b></div>
+          <div class="fg-kv"><span>KV Pool Used</span><b style="color:var(--yellow)" id="fgKv">—</b></div>
+          <div class="fg-kv"><span>VRAM Pinned Exp</span><b style="color:var(--green)" id="fgPin">—</b></div>
+          <div class="fg-kv"><span>Host RAM Cold</span><b id="fgHost">—</b></div>
+          <div class="fg-kv"><span>Session Tokens</span><b id="fgSess">—</b></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BOTTOM COBALT TICKER -->
+  <div class="ticker-bar" style="grid-area:foot">
+    <div class="ticker-mask">
+      <div class="ticker-track" id="botTickerTrack">
+        <div class="ticker-row" style="color:#7aa2ff" id="botTickerA">QWEN4-35B-A3B A-INT6 TP2 · NV4 NVLINK · LIVE TELEMETRY</div>
+        <div class="ticker-row" style="color:#7aa2ff" id="botTickerB">QWEN4-35B-A3B A-INT6 TP2 · NV4 NVLINK · LIVE TELEMETRY</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Golden Bezier leader line connecting Torus -> Live Routing Events -->
+  <svg id="leaderSvg" preserveAspectRatio="none" viewBox="0 0 1000 1000">
+    <path id="leaderPath" d="M 435 505 C 485 505, 480 390, 512 390" fill="none" stroke="#ffd23f" stroke-width="1.5" opacity="0.82" vector-effect="non-scaling-stroke" />
+  </svg>
+  <div class="scanlines"></div>
+</div>
+
+<script>
+const C = {
+  bg: "#070d18", panel: "#0a1220", line: "#1f2b40", text: "#e2e8f2", dim: "#5d6b82",
+  green: "#3cf08f", red: "#ff3557", yellow: "#ffd23f", cyan: "#8fe3ff", blue: "#5b8cff",
+  purple: "#9f7bff", orange: "#ff9b1f", white: "#f2f6ff", navy: "#1b2a4a", rose: "#e79bb0", salmon: "#ff6b6b"
+};
+const FONT = 'ui-monospace, "JetBrains Mono", "IBM Plex Mono", Menlo, Consolas, monospace';
+const LAYERS = 40, EXPERTS = 256, N_PTS = LAYERS * EXPERTS;
+const FULL_ATTN = new Set([3,7,11,15,19,23,27,31,35,39]);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const qp = new URLSearchParams(location.search);
+const SNAP = qp.get('snap') === '1';
+if (qp.get('poster') === '1') document.body.classList.add('poster-mode');
+
+/* ================= LIVE TELEMETRY STATE ================= */
+const D = {
+  mode: 1,
+  available: true,
+  phase: 'idle',
+  recs: 0,
+  steps: 0,
+  stepUs: 6800,
+  tps: 0,
+  peakTps: 0,
+  dflash: 1.0,
+  loopScore: 0,
+  activeExp: 0,
+  thinkSpec: 0,
+  outSpec: 0,
+  balSpec: 0,
+  phaseCounts: { think: 0, answer: 0, prefill: 0 },
+  ec: { dec_hit_pct: 100.0, misses_per_step: 0, cold_groups: 0, resident_groups: 0, copies: 0 },
+  gpus: [],
+  kvUsed: 0,
+  kvPool: 2000896,
+  sessGen: 0,
+  sessPrompt: 0,
+  // Per-layer live metrics (40)
+  layerLat: new Float32Array(LAYERS).fill(120),
+  layerEnt: new Float32Array(LAYERS).fill(0.92),
+  layerGate: new Float32Array(LAYERS).fill(0.25),
+  layerTop1E: new Int32Array(LAYERS),
+  layerTop1W: new Float32Array(LAYERS).fill(0.18),
+  layerPulse: new Float32Array(LAYERS).fill(0.1),  // live firing spike boost for Torus!
+  layerBias: new Float32Array(LAYERS),             // mean think-vs-out bias per layer [-1..+1]
+  layerThSpec: new Float32Array(LAYERS).fill(12),
+  layerOuSpec: new Float32Array(LAYERS).fill(12),
+  // Per-expert 10,240 arrays (from /api/telem/cloud3d)
+  pct: new Float32Array(N_PTS),
+  ybias: new Float32Array(N_PTS),
+  hits: new Uint32Array(N_PTS),
+  res: new Uint8Array(N_PTS).fill(2),
+  resCounts: [0, 0, N_PTS, 0], // [host, cached, pinned, remote]
+  // Derived analytics
+  paretoCurve: new Float32Array(101), // cumulative activation share vs % of experts (0..100%)
+  top10Share: 0, top20Share: 0, top25Share: 0, top50Share: 0, coldUnder1Pct: 0,
+  usageHist: new Float32Array(44),    // log-binned usage histogram
+  biasBinsTh: new Float32Array(60),   // distribution of Think-leaning vs Out-leaning experts
+  biasBinsOu: new Float32Array(60),
+  topExperts: [],
+  peakIdx: -1,
+  // Rolling time-series histories (driven by real ticks + seeded from hist/stats.history!)
+  zWalk: new Array(80).fill(0),
+  cusum: new Array(80).fill(0),
+  tpsCandles: [],
+  pwrHist: new Array(60).fill(180),
+  actHist: new Array(60).fill(0),
+  bandEnt: [new Array(48).fill(0.5), new Array(48).fill(0.5), new Array(48).fill(0.5), new Array(48).fill(0.5)],
+  bandLat: [new Array(48).fill(0.45), new Array(48).fill(0.48), new Array(48).fill(0.50), new Array(48).fill(0.52)],
+  histSeeded: false,
+  statsHistSeeded: false,
+  // Live routing events + trace log + 6x22 arrival grid
+  events: [],
+  eventSeq: 0,
+  trace: [],
+  traceTyped: 99,
+  lastTokSeen: '',
+  fgRows: [
+    { lbl: 'L01 PLE', li: 1, cells: new Array(22).fill(0) },
+    { lbl: 'L03 FA',  li: 3, cells: new Array(22).fill(0) },
+    { lbl: 'L15 FA',  li: 15, cells: new Array(22).fill(0) },
+    { lbl: 'L23 FA',  li: 23, cells: new Array(22).fill(0) },
+    { lbl: 'L31 FA',  li: 31, cells: new Array(22).fill(0) },
+    { lbl: 'L39 HD',  li: 39, cells: new Array(22).fill(0) },
+  ],
+};
+
+function b64Bytes(s) {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function utcShort() {
+  const n = new Date();
+  return `${String(n.getUTCHours()).padStart(2,'0')}:${String(n.getUTCMinutes()).padStart(2,'0')}:${String(n.getUTCSeconds()).padStart(2,'0')}`;
+}
+function fmtK(n) {
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+  return String(Math.round(n));
+}
+
+function pushTrace(verb, color, msg) {
+  const n = new Date();
+  const ts = `${String(n.getUTCMinutes()).padStart(2,'0')}:${String(n.getUTCSeconds()).padStart(2,'0')}`;
+  D.trace.push({ ts, verb, color, msg });
+  if (D.trace.length > 22) D.trace.shift();
+  D.traceTyped = 0;
+  renderTrace();
+}
+
+function pushEvent(ev) {
+  D.eventSeq++;
+  D.events.unshift({ id: D.eventSeq, ts: utcShort() + ' UTC', ...ev });
+  if (D.events.length > 6) D.events.length = 6;
+  renderEvents();
+}
+
+/* ================= INGEST LIVE QENGINE DATA ================= */
+let prevSteps = -1;
+let prevRecs = -1;
+let entMean = 0.93, entVar = 0.0004, cusumS = 0;
+let candleAcc = null;
+
+function ingestFrame(d) {
+  if (!d || d.available === false) return;
+  D.mode = d.mode ?? D.mode;
+  D.phase = d.phase || 'idle';
+  D.recs = d.recs || D.recs;
+  D.steps = d.steps || D.steps;
+  if (d.step_us > 0) D.stepUs = d.step_us;
+  D.loopScore = d.loop_score || 0;
+  if (d.phase_counts) D.phaseCounts = d.phase_counts;
+  if (d.ec) D.ec = d.ec;
+  if (Array.isArray(d.gpus) && d.gpus.length) D.gpus = d.gpus;
+
+  const rate = d.rate || {};
+  const liveTps = rate.tok_s_1 || rate.tok_s_10 || rate.tok_s_60 || 0;
+  D.tps = liveTps;
+  if (liveTps > D.peakTps) D.peakTps = liveTps;
+  if (rate.tokens_per_step > 0) D.dflash = rate.tokens_per_step;
+
+  // Per-layer live telemetry (d.layers is a dict of 41-element arrays: lat_us, ent, sh_gate, top1_wt, picks, wts, cold_rate)
+  const L = d.layers || {};
+  const latArr = L.lat_us || [], entArr = L.ent || [], gateArr = L.sh_gate || [];
+  const w1Arr = L.top1_wt || [], picksArr = L.picks || [], coldArr = L.cold_rate || [];
+  let hottestL = 3, hottestW = -1;
+  const stepAdvanced = prevSteps >= 0 && D.steps > prevSteps;
+
+  for (let i = 0; i < LAYERS; i++) {
+    if (latArr[i] > 0) D.layerLat[i] = latArr[i];
+    if (entArr[i] > 0) D.layerEnt[i] = entArr[i];
+    if (typeof gateArr[i] === 'number') D.layerGate[i] = gateArr[i];
+    if (Array.isArray(picksArr[i]) && picksArr[i].length) D.layerTop1E[i] = picksArr[i][0];
+    if (typeof w1Arr[i] === 'number' && w1Arr[i] > 0) {
+      D.layerTop1W[i] = w1Arr[i];
+      if (w1Arr[i] > hottestW) { hottestW = w1Arr[i]; hottestL = i; }
+    }
+    if (stepAdvanced || !D.histSeeded) {
+      const boost = clamp((D.layerTop1W[i] || 0.16) * 4.2 + (FULL_ATTN.has(i) ? 0.35 : 0) + ((coldArr[i] || 0) * 1.5), 0.15, 1.85);
+      D.layerPulse[i] = Math.max(D.layerPulse[i], boost);
+    }
+  }
+
+  // Seed & update Z-score walk and CUSUM directly from real 80-step d.hist (ent, jaccard, lat_ms)!
+  const H = d.hist || {};
+  const hEnt = H.ent || [], hJac = H.jaccard || [], hLat = H.lat_ms || [];
+  if (hEnt.length >= 10) {
+    const mean = hEnt.reduce((a, b) => a + b, 0) / hEnt.length;
+    const sd = Math.max(0.004, Math.sqrt(hEnt.reduce((a, b) => a + (b - mean) ** 2, 0) / hEnt.length));
+    D.zWalk = hEnt.map(v => clamp((v - mean) / sd, -2.0, 2.0));
+
+    // Real CUSUM from step-to-step Jaccard routing lock + latency spikes
+    const cs = [];
+    let sAcc = 0;
+    for (let i = 0; i < hJac.length; i++) {
+      const j = hJac[i] || 0;
+      const latSpike = hLat[i] ? Math.max(0, (hLat[i] - 8.0) * 0.08) : 0;
+      sAcc = clamp(Math.max(0, sAcc + (j - 0.12) * 3.2 + latSpike - 0.08), 0, 5.6);
+      cs.push(sAcc);
+    }
+    if (cs.length) D.cusum = cs;
+  }
+
+  // 4 depth-band rolling histories (seed full 48 points on first frame from real hEnt/hLat + per-band offsets!)
+  const bandLatMean = [0, 1, 2, 3].map(b => {
+    let s = 0; for (let li = b*10; li < (b+1)*10; li++) s += D.layerLat[li];
+    return s / 10;
+  });
+  const bandEntMean = [0, 1, 2, 3].map(b => {
+    let s = 0; for (let li = b*10; li < (b+1)*10; li++) s += D.layerEnt[li];
+    return s / 10;
+  });
+  if (!D.histSeeded && hEnt.length >= 20) {
+    for (let b = 0; b < 4; b++) {
+      D.bandEnt[b] = []; D.bandLat[b] = [];
+      const n0 = Math.max(0, hEnt.length - 48);
+      for (let k = n0; k < hEnt.length; k++) {
+        const eVal = clamp(((hEnt[k] + (bandEntMean[b] - 0.96)) - 0.88) / 0.14, 0.08, 0.94);
+        const lVal = clamp(((hLat[k] || 6.0) / 10.0) * (bandLatMean[b] / 140.0), 0.08, 0.94);
+        D.bandEnt[b].push(eVal);
+        D.bandLat[b].push(lVal);
+      }
+    }
+    // Seed 6x22 arrival heat-strip with real historical firing variations from hEnt/hJac & layer weights
+    D.fgRows.forEach((row, ri) => {
+      const n0 = Math.max(0, hJac.length - 22);
+      row.cells = [];
+      for (let k = n0; k < hJac.length; k++) {
+        const score = (D.layerTop1W[row.li] || 0.16) * 3.0 + (hJac[k] || 0) * 2.5 + ((k + ri * 3) % 5 === 0 ? 0.35 : 0);
+        row.cells.push(score > 1.15 ? 3 : score > 0.78 ? 2 : score > 0.45 ? 1 : 0);
+      }
+      while (row.cells.length < 22) row.cells.unshift(1);
+    });
+    D.histSeeded = true;
+  } else {
+    for (let b = 0; b < 4; b++) {
+      D.bandEnt[b].shift(); D.bandEnt[b].push(clamp((bandEntMean[b] - 0.88) / 0.14, 0.08, 0.94));
+      D.bandLat[b].shift(); D.bandLat[b].push(clamp(bandLatMean[b] / 240.0, 0.08, 0.94));
+    }
+    for (const row of D.fgRows) {
+      const wv = D.layerTop1W[row.li] || 0;
+      const lvl = stepAdvanced ? (wv > 0.24 ? 3 : wv > 0.17 ? 2 : 1) : (wv > 0.22 ? 2 : wv > 0.15 ? 1 : 0);
+      row.cells.shift(); row.cells.push(lvl);
+    }
+  }
+  renderFillGrid();
+
+  // Live routing event cards & trace log from real tokens + top-6 active layers
+  if (Array.isArray(d.top_experts) && d.top_experts.length) {
+    D.topExperts = d.top_experts.slice(0, 7);
+  }
+  const toks = d.tokens || [];
+  if (toks.length > 0) {
+    const lastT = toks[toks.length - 1];
+    const txt = (lastT.text ?? lastT.txt ?? '').replace(/\s+/g, ' ').trim();
+    const sig = `${lastT.t}:${txt}`;
+    if (sig !== D.lastTokSeen) {
+      D.lastTokSeen = sig;
+      const isTh = lastT.phase === 'think';
+      const eId = D.layerTop1E[hottestL];
+      const lat = Math.round(D.layerLat[hottestL] || 0);
+      const kind = (D.ec.misses_per_step > 1) ? 'COLD' : (FULL_ATTN.has(hottestL) ? 'ATTN' : (isTh ? 'THINK' : 'OUT'));
+      pushEvent({
+        side: isTh ? 'THINK' : 'OUTPUT',
+        kind,
+        layer: `L${String(hottestL).padStart(2,'0')}`,
+        expert: eId,
+        wt: Math.max(0.05, hottestW),
+        lat,
+        tokTxt: txt ? `"${txt.slice(0, 26)}" · slot ${lastT.slot ?? 0}` : (FULL_ATTN.has(hottestL) ? 'Full-Attn + Sparse Idx' : 'Gated DeltaNet'),
+        nTok: lastT.n || 1,
+        tps: liveTps,
+      });
+      pushTrace(isTh ? 'think' : 'emit', isTh ? C.yellow : C.cyan,
+        `L${String(hottestL).padStart(2,'0')}·E#${eId} (${(Math.max(0.05,hottestW)*100).toFixed(1)}%) · "${txt.slice(0,18)}" ×${lastT.n||1}`);
+    }
+  }
+  // Always ensure all 6 event cards are populated with 6 distinct real active layers/tokens
+  if (D.events.length < 6) {
+    const usedLayers = new Set(D.events.map(e => e.layer));
+    const keyLayers = [31, 25, 19, 15, 3, 1, 23, 39];
+    let tokIdx = 1;
+    for (let k = 0; k < keyLayers.length && D.events.length < 6; k++) {
+      const li = keyLayers[k];
+      const lbl = `L${String(li).padStart(2,'0')}`;
+      if (usedLayers.has(lbl)) continue;
+      usedLayers.add(lbl);
+      const tok = toks.length > tokIdx ? toks[toks.length - 1 - tokIdx] : null;
+      tokIdx++;
+      const ttxt = tok ? (tok.text ?? tok.txt ?? '').replace(/\s+/g, ' ').trim() : '';
+      const isTh = tok ? tok.phase === 'think' : (D.layerBias[li] >= 0);
+      const eId = D.layerTop1E[li];
+      const wv = Math.max(0.08, D.layerTop1W[li] || 0.16);
+      const lat = Math.round(D.layerLat[li] || 130);
+      D.eventSeq++;
+      D.events.push({
+        id: D.eventSeq,
+        ts: utcShort() + ' UTC',
+        side: isTh ? 'THINK' : 'OUTPUT',
+        kind: FULL_ATTN.has(li) ? 'ATTN' : (li === 1 ? 'PLE' : 'MOE'),
+        layer: lbl,
+        expert: eId,
+        wt: wv,
+        lat,
+        tokTxt: ttxt ? `"${ttxt.slice(0, 24)}" · ${FULL_ATTN.has(li)?'Full-Attn':'DeltaNet'}` : (FULL_ATTN.has(li) ? 'Full-Attn + Sparse Idx' : (li === 1 ? 'PLE Engram Injection' : 'Gated DeltaNet')),
+        nTok: tok?.n || 8,
+        tps: liveTps,
+      });
+    }
+    renderEvents();
+  }
+
+  // Seed initial trace lines on first load from real stats
+  if (D.trace.length < 14 && D.steps > 0) {
+    const seed = [
+      ['boot', C.cyan,   `QEngine 2.3.0 · A-INT6 TP2 NV4 NVLink`],
+      ['vram', C.green,  `10,496 routed experts · hit ${(D.ec.dec_hit_pct ?? 100).toFixed(1)}%`],
+      ['step', C.white,  `mean step ${(D.stepUs/1000).toFixed(2)} ms · DFlash2 ${D.dflash.toFixed(2)}×`],
+      ['ple',  C.cyan,   `L01 Engram gate ${(D.layerGate[1]*100).toFixed(1)}% · ${Math.round(D.layerLat[1])} µs`],
+      ['attn', C.yellow, `L03 Full-Attn · E#${D.layerTop1E[3]} · ${Math.round(D.layerLat[3])} µs`],
+      ['attn', C.yellow, `L15 Full-Attn · E#${D.layerTop1E[15]} · ${Math.round(D.layerLat[15])} µs`],
+      ['attn', C.yellow, `L23 Full-Attn · E#${D.layerTop1E[23]} · ${Math.round(D.layerLat[23])} µs`],
+      ['attn', C.yellow, `L31 Full-Attn · E#${D.layerTop1E[31]} · ${Math.round(D.layerLat[31])} µs`],
+      ['head', C.white,  `L39 Output · E#${D.layerTop1E[39]} · ent ${D.layerEnt[39].toFixed(3)}`],
+      ['phase', C.yellow,`think ${fmtK(D.phaseCounts.think||0)} · out ${fmtK(D.phaseCounts.answer||0)}`],
+      ['loop', C.white,  `routing lock score ${D.loopScore.toFixed(2)} · normal`],
+      ['gpu0', C.green,  D.gpus[0] ? `${(D.gpus[0].mem/1073741824).toFixed(1)} GiB · ${Math.round(D.gpus[0].power)}W · ${D.gpus[0].temp}°C` : 'GPU0 ready'],
+      ['gpu1', C.green,  D.gpus[1] ? `${(D.gpus[1].mem/1073741824).toFixed(1)} GiB · ${Math.round(D.gpus[1].power)}W · ${D.gpus[1].temp}°C` : 'GPU1 ready'],
+      ['live', C.cyan,   `telemetry stream active · ${fmtK(D.recs)} records`],
+    ];
+    for (const [v, c, m] of seed) pushTrace(v, c, m);
+  }
+
+  prevSteps = D.steps;
+  prevRecs = D.recs;
+  updateDOM();
+}
+
+function ingestCloud3d(d) {
+  if (!d || !d.x_u16_b64) return;
+  D.activeExp = d.active_experts || 0;
+  D.thinkSpec = d.think_specialists || 0;
+  D.outSpec = d.out_specialists || 0;
+  D.balSpec = Math.max(0, D.activeExp - D.thinkSpec - D.outSpec);
+
+  const x16 = new Uint16Array(b64Bytes(d.x_u16_b64).buffer);
+  const y16 = new Int16Array(b64Bytes(d.y_i16_b64).buffer);
+  const hits32 = new Uint32Array(b64Bytes(d.hits_u32_b64).buffer);
+  const th16 = new Uint16Array(b64Bytes(d.th_u16_b64).buffer);
+  const an16 = new Uint16Array(b64Bytes(d.an_u16_b64).buffer);
+  const r8 = b64Bytes(d.res_u8_b64);
+
+  const rc = [0, 0, 0, 0];
+  let bestP = -1, bestI = 0;
+  let totalHits = 0, coldUnder1 = 0;
+  D.usageHist.fill(0);
+  D.biasBinsTh.fill(0);
+  D.biasBinsOu.fill(0);
+
+  for (let l = 0; l < LAYERS; l++) {
+    let bSum = 0, bCnt = 0, thSp = 0, ouSp = 0;
+    for (let e = 0; e < EXPERTS; e++) {
+      const i = l * EXPERTS + e;
+      const pct = x16[i] / 655.35;
+      const yb = y16[i] / 32767.0;
+      const h = hits32[i];
+      const r = r8[i] < 4 ? r8[i] : 2;
+      D.pct[i] = pct; D.ybias[i] = yb; D.hits[i] = h; D.res[i] = r;
+      rc[r]++;
+      totalHits += h;
+      if (pct < 1.0) coldUnder1++;
+      if (pct > bestP) { bestP = pct; bestI = i; }
+      if (h > 0) {
+        bSum += yb; bCnt++;
+        if (yb > 0.25) thSp++;
+        else if (yb < -0.25) ouSp++;
+        // Log usage histogram [0.05% .. 60%]
+        const lb = Math.floor(clamp((Math.log10(Math.max(0.03, pct)) + 1.52) / 3.35, 0, 0.999) * D.usageHist.length);
+        D.usageHist[lb]++;
+        // Think vs Out specialization density bins [-1 .. +1]
+        const bb = Math.floor(clamp((yb + 1) * 0.5, 0, 0.999) * 60);
+        if (yb >= 0) D.biasBinsTh[bb]++; else D.biasBinsOu[bb]++;
+      }
+    }
+    D.layerBias[l] = bCnt > 0 ? bSum / bCnt : 0;
+    D.layerThSpec[l] = thSp;
+    D.layerOuSpec[l] = ouSp;
+  }
+  D.resCounts = rc;
+  D.peakIdx = bestI;
+  D.coldUnder1Pct = (100 * coldUnder1) / N_PTS;
+
+  // Compute exact sorted Pareto cumulative curve (most-used -> least-used experts)
+  if (totalHits > 0) {
+    const sorted = Uint32Array.from(D.hits).sort((a, b) => b - a);
+    let run = 0;
+    D.paretoCurve[0] = 0;
+    for (let p = 1; p <= 100; p++) {
+      const target = Math.floor((p / 100) * N_PTS);
+      const prev = Math.floor(((p - 1) / 100) * N_PTS);
+      for (let k = prev; k < target; k++) run += sorted[k];
+      D.paretoCurve[p] = (100 * run) / totalHits;
+    }
+    D.top10Share = D.paretoCurve[10];
+    D.top20Share = D.paretoCurve[20];
+    D.top25Share = D.paretoCurve[25];
+    D.top50Share = D.paretoCurve[50];
+  }
+
+  // Smooth bias density curves (3-tap box filter for clean KDE look)
+  const smooth = (arr) => {
+    const tmp = Float32Array.from(arr);
+    for (let i = 1; i < arr.length - 1; i++) arr[i] = (tmp[i-1] + tmp[i]*2 + tmp[i+1]) * 0.25;
+  };
+  smooth(D.biasBinsTh); smooth(D.biasBinsOu);
+  updateDOM();
+}
+
+function ingestStats(st) {
+  if (!st) return;
+  if (st.session) {
+    D.sessGen = st.session.gen_tokens || D.sessGen;
+    D.sessPrompt = st.session.prompt_tokens || D.sessPrompt;
+  }
+  if (st.kv) {
+    D.kvUsed = st.kv.used_tokens || 0;
+    D.kvPool = st.kv.pool_tokens || D.kvPool;
+  }
+  if (Array.isArray(st.gpus) && st.gpus.length) D.gpus = st.gpus;
+
+  // Build real 38-bar OHLC throughput candles + 60-point GPU power/activity curve from stats.history (last 300s)!
+  const hist = st.history || [];
+  if (hist.length >= 20) {
+    // Group 300s into ~38 OHLC candles (7-8s per candle)
+    const nCandles = 38;
+    const chunk = Math.max(1, Math.floor(hist.length / nCandles));
+    const out = [];
+    for (let i = 0; i < hist.length; i += chunk) {
+      const sl = hist.slice(i, i + chunk);
+      if (!sl.length) continue;
+      const vals = sl.map(b => (b.dec || 0) + Math.min(250, (b.pre || 0) * 0.08));
+      const o = vals[0], c = vals[vals.length - 1];
+      const hi = Math.max(...vals), lo = Math.min(...vals);
+      const pw = sl.reduce((a, b) => a + (b.power || 0), 0) / sl.length;
+      out.push({ o, c, hi, lo, v: clamp(pw / 750, 0.15, 1.0) });
+      if (hi > D.peakTps) D.peakTps = hi;
+    }
+    D.tpsCandles = out.slice(-38);
+
+    // 60-point power & active-rate history (5s buckets across last 300s)
+    const pChunk = Math.max(1, Math.floor(hist.length / 60));
+    const pArr = [], aArr = [];
+    for (let i = 0; i < hist.length; i += pChunk) {
+      const sl = hist.slice(i, i + pChunk);
+      if (!sl.length) continue;
+      pArr.push(sl.reduce((a, b) => a + (b.power || 0), 0) / sl.length);
+      aArr.push(sl.reduce((a, b) => a + (b.dec || 0), 0) / sl.length);
+    }
+    D.pwrHist = pArr.slice(-60);
+    D.actHist = aArr.slice(-60);
+    D.statsHistSeeded = true;
+  }
+  updateDOM();
+}
+
+/* ================= DOM UPDATES ================= */
+function updateDOM() {
+  const modeNames = ['OFF', 'FAST', 'FULL'];
+  const btnM = document.getElementById('btnMode');
+  btnM.textContent = modeNames[D.mode] || 'FAST';
+  btnM.className = 'nav-btn ' + (D.mode === 1 ? 'fast' : D.mode === 2 ? 'full' : '');
+  document.getElementById('coreModeChip').textContent = modeNames[D.mode] || 'FAST';
+
+  const isLive = D.tps > 0.5 || D.phase !== 'idle';
+  document.getElementById('hdrTps').textContent = `${D.tps.toFixed(1)} t/s`;
+  document.getElementById('hdrStep').textContent = `${(D.stepUs / 1000).toFixed(2)} ms`;
+  document.getElementById('hdrDf').textContent = `${D.dflash.toFixed(2)}×`;
+  const hitPct = (D.ec && D.ec.cold_groups > 0) ? (D.ec.dec_hit_pct ?? 100) : 100.0;
+  document.getElementById('hdrHit').textContent = `${hitPct.toFixed(1)}%`;
+
+  const lt = document.getElementById('hdrLiveTag');
+  lt.textContent = isLive ? 'LIVE' : 'READY';
+  lt.className = 'spot-tag' + (isLive ? '' : ' idle');
+
+  const lp = document.getElementById('livePill');
+  lp.textContent = isLive ? `● ${D.phase.toUpperCase()}` : '● LIVE FEED';
+  lp.className = 'live-pill' + (isLive ? '' : ' idle');
+
+  const pb = document.getElementById('hdrPhaseBadge');
+  pb.textContent = D.phase.toUpperCase();
+  pb.className = D.phase === 'think' ? 'badge-red' : 'badge-grn';
+
+  const g0 = D.gpus[0], g1 = D.gpus[1];
+  const totPwr = Math.round((g0?.power || 0) + (g1?.power || 0));
+  const maxTmp = Math.max(g0?.temp || 0, g1?.temp || 0);
+  document.getElementById('hdrGpuPwr').textContent = `${totPwr}W · ${maxTmp}°C`;
+
+  // Engine Core (Wallet)
+  const totalActs = D.recs * 8;
+  document.getElementById('coreBig').textContent = totalActs.toLocaleString();
+  document.getElementById('coreSub').textContent = `PEAK ${D.peakTps.toFixed(1)} t/s · KV ${fmtK(D.kvUsed)} / ${(D.kvPool/1e6).toFixed(2)}M`;
+  document.getElementById('coreSteps').textContent = fmtK(D.steps);
+  document.getElementById('coreAct').textContent = `${D.activeExp.toLocaleString()}`;
+  document.getElementById('corePwr').textContent = `${totPwr}W`;
+  const thT = D.phaseCounts.think || 0, ouT = D.phaseCounts.answer || 0;
+  const thPct = (thT + ouT) > 0 ? (100 * thT / (thT + ouT)) : 50;
+  document.getElementById('coreRatio').textContent = `${thPct.toFixed(1)}% THK`;
+  document.getElementById('corePhaseChip').textContent = D.phase.toUpperCase();
+
+  // Edge zones
+  document.getElementById('ezThink').textContent = D.thinkSpec.toLocaleString();
+  document.getElementById('ezOut').textContent = D.outSpec.toLocaleString();
+  document.getElementById('ezBal').textContent = D.balSpec.toLocaleString();
+  const sps = D.stepUs > 0 ? (1e6 / D.stepUs) : 0;
+  document.getElementById('ezRate').textContent = `${sps.toFixed(0)} STEP/S MAX`;
+  const lastZ = D.zWalk[D.zWalk.length - 1] || 0;
+  document.getElementById('tgBook').textContent = `● Z-SCORE ${lastZ >= 0 ? '+' : ''}${lastZ.toFixed(2)}σ`;
+
+  // Phase cone stats
+  const netBias = D.activeExp > 0 ? (D.thinkSpec - D.outSpec) / D.activeExp : 0;
+  document.getElementById('phHeadline').textContent =
+    netBias > 0.04 ? `THINK +${(netBias*100).toFixed(1)}%` :
+    netBias < -0.04 ? `OUTPUT +${(-netBias*100).toFixed(1)}%` : 'BALANCED 1:1';
+  if (D.peakIdx >= 0) {
+    const pl = Math.floor(D.peakIdx / EXPERTS), pe = D.peakIdx % EXPERTS;
+    document.getElementById('phPeak').textContent = `L${String(pl).padStart(2,'0')}·E#${pe} (${D.pct[D.peakIdx].toFixed(1)}%)`;
+  }
+  document.getElementById('phThPct').textContent = D.activeExp ? `${(100*D.thinkSpec/D.activeExp).toFixed(1)}% (${D.thinkSpec})` : '0%';
+  document.getElementById('phOuPct').textContent = D.activeExp ? `${(100*D.outSpec/D.activeExp).toFixed(1)}% (${D.outSpec})` : '0%';
+  document.getElementById('phLoop').textContent = `${D.loopScore.toFixed(2)} (${D.loopScore > 0.65 ? 'HIGH' : 'CLEAN'})`;
+
+  // Panel tags
+  document.getElementById('tgAsk').textContent = `● TOP 20% = ${D.top20Share.toFixed(1)}% MASS`;
+  const hostN = D.resCounts[0] || 0;
+  document.getElementById('tgTorus').textContent = `● ACTIVE ${D.activeExp.toLocaleString()} · HOST ${hostN} · HIT ${hitPct.toFixed(1)}%`;
+
+  // Arrival Grid bottom stats
+  document.getElementById('fgTps1').textContent = `${D.tps.toFixed(1)} T/S`;
+  document.getElementById('fgStepMs').textContent = `${(D.stepUs/1000).toFixed(2)} MS`;
+  document.getElementById('fgG0').textContent = g0 ? `${(g0.mem/1073741824).toFixed(1)}G · ${g0.temp}°C` : '—';
+  document.getElementById('fgG1').textContent = g1 ? `${(g1.mem/1073741824).toFixed(1)}G · ${g1.temp}°C` : '—';
+  document.getElementById('fgKv').textContent = `${fmtK(D.kvUsed)} / ${(D.kvPool/1e6).toFixed(2)}M`;
+  document.getElementById('fgPin').textContent = `${(D.resCounts[2]||0).toLocaleString()} / 10.2K`;
+  document.getElementById('fgHost').textContent = `${hostN.toLocaleString()} (${(D.ec.misses_per_step||0).toFixed(1)}/st)`;
+  document.getElementById('fgSess').textContent = `${fmtK(D.sessGen)} gen · ${fmtK(D.sessPrompt)} in`;
+
+  // Update ticker contents periodically
+  updateTickers();
+}
+
+let lastTickerUpd = 0;
+function updateTickers() {
+  const now = performance.now();
+  if (!SNAP && now - lastTickerUpd < 1200) return;
+  lastTickerUpd = now;
+  const g0 = D.gpus[0], g1 = D.gpus[1];
+  const topH = D.peakIdx >= 0 ? `L${String(Math.floor(D.peakIdx/EXPERTS)).padStart(2,'0')}·E#${D.peakIdx%EXPERTS} ${D.pct[D.peakIdx].toFixed(1)}%` : 'SCANNING';
+  const topHtml = [
+    `<span style="color:#9aa8c0">PHASE</span> <span style="color:${D.phase==='think'?C.yellow:C.cyan}">${D.phase.toUpperCase()}</span>`,
+    `<span>DECODE ${D.tps.toFixed(1)} TOK/S</span>`,
+    `<span>STEP ${(D.stepUs/1000).toFixed(2)} MS</span>`,
+    `<span style="color:${C.green}">DFLASH2 ${D.dflash.toFixed(2)}× ADAPTIVE</span>`,
+    `<span>PEAK EXPERT ${topH}</span>`,
+    `<span style="color:#9aa8c0">TOP 20% CARRY ${D.top20Share.toFixed(1)}% MASS</span>`,
+    `<span style="color:${C.yellow}">L01 PLE ${Math.round(D.layerLat[1])} µs</span>`,
+    `<span style="color:${C.cyan}">L31 FULL-ATTN E#${D.layerTop1E[31]}</span>`,
+    `<span style="color:${C.green}">VRAM PINNED ${(D.resCounts[2]||0).toLocaleString()} / 10,240</span>`,
+    `<span>THINK ${D.thinkSpec.toLocaleString()} · OUT ${D.outSpec.toLocaleString()}</span>`,
+  ].join(' <span style="color:#3a4b68">·</span> ');
+  document.getElementById('topTickerA').innerHTML = topHtml;
+  document.getElementById('topTickerB').innerHTML = topHtml;
+
+  const botHtml = [
+    `<span>QWEN4-35B-A3B A-INT6 TP2</span>`,
+    `<span style="color:#b0c0d8">NV4 NVLINK P2P <span style="color:${C.green}">52.5 GB/S</span></span>`,
+    `<span style="color:#b0c0d8">GPU0 <span style="color:${C.white}">${g0 ? `${(g0.mem/1073741824).toFixed(1)} GiB · ${Math.round(g0.power)}W · ${g0.temp}°C` : '—'}</span></span>`,
+    `<span style="color:#b0c0d8">GPU1 <span style="color:${C.white}">${g1 ? `${(g1.mem/1073741824).toFixed(1)} GiB · ${Math.round(g1.power)}W · ${g1.temp}°C` : '—'}</span></span>`,
+    `<span style="color:#b0c0d8">KV POOL <span style="color:${C.yellow}">${fmtK(D.kvUsed)} / ${(D.kvPool/1e6).toFixed(2)}M TOK</span></span>`,
+    `<span style="color:#b0c0d8">ENGRAMS <span style="color:${C.cyan}">20.8 GB PINNED RAM</span></span>`,
+    `<span style="color:#b0c0d8">COLD TAIL &lt;1% = ${D.coldUnder1Pct.toFixed(1)}% OF EXPERTS</span>`,
+  ].join(' <span>·</span> ');
+  document.getElementById('botTickerA').innerHTML = botHtml;
+  document.getElementById('botTickerB').innerHTML = botHtml;
+}
+
+function renderEvents() {
+  const rail = document.getElementById('evRail');
+  const list = document.getElementById('evList');
+  let rHtml = '<div class="ev-rail-line"></div>';
+  let lHtml = '';
+  const n = Math.max(1, D.events.length);
+  D.events.forEach((ev, i) => {
+    const col = ev.kind === 'COLD' ? C.red : ev.kind === 'ATTN' ? C.yellow : (ev.side === 'THINK' ? C.green : C.cyan);
+    rHtml += `<div style="position:absolute;left:4px;top:calc(${((i+0.5)/n)*100}% - 4px);width:8px;height:8px;border-radius:8px;border:1.5px solid ${col};background:${C.panel}"></div>`;
+    const corners = i === 0 ? `<span style="position:absolute;top:2px;left:2px;width:7px;height:7px;border-top:1px solid ${col};border-left:1px solid ${col}"></span><span style="position:absolute;bottom:2px;right:2px;width:7px;height:7px;border-bottom:1px solid ${col};border-right:1px solid ${col}"></span>` : '';
+    const badgeFill = ev.kind === 'ATTN' || ev.kind === 'COLD';
+    lHtml += `<div class="ev-card" style="border-color:${col};border-left-color:${col};background:${col}14">${corners}
+      <div class="ev-top">
+        <span style="width:155px;flex-shrink:0;display:flex;align-items:center;gap:6px">
+          <span class="chip" style="color:${col};background:${col}18">${ev.side}</span>
+          <span style="color:${C.white};font-weight:700;letter-spacing:0.8px">${ev.layer} · E#${ev.expert}</span>
+        </span>
+        <span style="color:${C.white};font-weight:700;font-size:11px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">WT ${(ev.wt*100).toFixed(1)}% · ${ev.lat} µs · ×${ev.nTok}</span>
+        <span class="chip" style="color:${badgeFill?C.bg:col};background:${badgeFill?col:col+'18'};border-color:${col}">${ev.kind}</span>
+      </div>
+      <div class="ev-bot">
+        <span class="ev-note">${ev.tokTxt}</span>
+        <span>${ev.tps > 0 ? ev.tps.toFixed(0)+' t/s' : 'READY'}</span>
+        <span>${ev.ts}</span>
+      </div>
+    </div>`;
+  });
+  rail.innerHTML = rHtml;
+  list.innerHTML = lHtml;
+}
+
+function renderTrace() {
+  const box = document.getElementById('traceBox');
+  let html = '';
+  const rows = D.trace.slice(-16);
+  rows.forEach((r, i) => {
+    const isLast = i === rows.length - 1;
+    const msg = (isLast && !SNAP) ? r.msg.slice(0, D.traceTyped) : r.msg;
+    html += `<div class="tr-row"><span class="tr-ts">${r.ts}</span><span class="tr-vb" style="color:${r.color}">${r.verb}</span><span class="tr-msg" style="color:${r.color}">${msg}${isLast ? '<span style="color:#fff">█</span>' : ''}</span></div>`;
+  });
+  box.innerHTML = html;
+}
+
+function renderFillGrid() {
+  const el = document.getElementById('fgMatrix');
+  const tone = (v) => (v === 3 ? '#ffe055' : v === 2 ? '#d4a72c' : v === 1 ? '#b8c0cc' : '#353b47');
+  let html = '';
+  for (const r of D.fgRows) {
+    html += `<div class="fg-row"><span class="fg-lbl">${r.lbl}</span><div class="fg-cells">`;
+    for (const v of r.cells) html += `<span class="fg-cell" style="background:${tone(v)}"></span>`;
+    html += `</div></div>`;
+  }
+  html += `<span class="fg-now"></span>`;
+  el.innerHTML = html;
+}
+
+/* ================= CANVAS HELPERS ================= */
+function ft(ctx, s, x, y, col, sz, w = 400, align = 'left') {
+  ctx.font = `${w} ${sz}px ${FONT}`;
+  ctx.fillStyle = col;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(s, x, y);
+}
+function sline(ctx, x1, y1, x2, y2, col, w = 1, dash = null) {
+  ctx.save();
+  if (dash) ctx.setLineDash(dash);
+  ctx.strokeStyle = col; ctx.lineWidth = w;
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  ctx.restore();
+}
+function fitCanvas(cv) {
+  const p = cv.parentElement;
+  if (!p) return null;
+  const w = Math.max(1, p.clientWidth), h = Math.max(1, p.clientHeight);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const pw = Math.floor(w * dpr), ph = Math.floor(h * dpr);
+  if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+
+/* ================= 1. HERO 3D NEURAL SHELL TORUS ================= */
+const STRANDS = [];
+for (let i = 0; i < 1650; i++) {
+  STRANDS.push({
+    u0: Math.random() * Math.PI * 2,
+    v0: Math.random() * Math.PI * 2,
+    du: (0.45 + Math.random() * 1.35) * (Math.random() < 0.5 ? 1 : -1),
+    dv: (0.65 + Math.random() * 1.55) * (Math.random() < 0.5 ? 1 : -1),
+    segs: 10 + (i % 5),
+  });
+}
+const SPIKES = [];
+for (let i = 0; i < 480; i++) SPIKES.push({ u: Math.random() * Math.PI * 2, v: Math.random() * Math.PI * 2 });
+const HOLE_DOTS = [
+  { u: Math.PI - 0.3, v: 0.9, c: '#ff4fd8' }, { u: Math.PI - 0.1, v: 1.3, c: C.red },
+  { u: Math.PI + 0.12, v: 0.75, c: C.cyan },  { u: Math.PI + 0.28, v: 1.45, c: C.yellow },
+  { u: Math.PI + 0.02, v: 1.1, c: C.green },
+];
+
+function drawTorus(t) {
+  const f = fitCanvas(document.getElementById('cvTorus'));
+  if (!f) return;
+  const { ctx, w, h } = f;
+  ctx.fillStyle = C.panel;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle right-half vertical technical gridlines
+  ctx.strokeStyle = '#121a28'; ctx.lineWidth = 1;
+  for (let x = Math.floor(w * 0.55); x < w; x += 36) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+  }
+
+  // Decay layer pulses gently
+  for (let l = 0; l < LAYERS; l++) {
+    D.layerPulse[l] = Math.max(0.12 + (FULL_ATTN.has(l) ? 0.18 : 0), D.layerPulse[l] * 0.965);
+  }
+
+  const R = 1, r = 0.93;
+  const spinSpeed = 11 + Math.min(28, D.tps * 0.05);
+  const spin = -t * (spinSpeed * Math.PI / 180);
+  const tiltY = -0.68, tiltX = 0.12;
+  const padL = 44, padR = 18, padT = 34, padB = 68;
+  const cx = padL + (w - padL - padR) * 0.50;
+  const cy = padT + (h - padT - padB) * 0.49;
+  const S = Math.min(w - padL - padR, h - padT - padB) * (document.body.classList.contains('poster-mode') ? 0.215 : 0.258);
+  const cyY = Math.cos(tiltY), syY = Math.sin(tiltY);
+  const cxX = Math.cos(tiltX), sxX = Math.sin(tiltX);
+  const csp = Math.cos(spin), ssp = Math.sin(spin);
+
+  const proj = (x, y, z) => {
+    const x1 = x * csp - y * ssp, y1 = x * ssp + y * csp;
+    const x2 = x1 * cyY + z * syY, z2 = -x1 * syY + z * cyY;
+    const y3 = y1 * cxX - z2 * sxX, z3 = y1 * sxX + z2 * cxX;
+    const pf = 3.6 / (3.6 + z3);
+    return [cx + x2 * S * pf, cy + y3 * S * pf, z3];
+  };
+  const surf = (u, v) => {
+    const cv = Math.cos(v), sv = Math.sin(v);
+    return [(R + r * cv) * Math.cos(u), (R + r * cv) * Math.sin(u), r * sv];
+  };
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(padL, padT, Math.max(1, w - padL - padR), Math.max(1, h - padT - padB)); ctx.clip();
+
+  // 1,650 additive glowing strands tinted by real per-layer Think (gold) vs Output (cyan) specialization!
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineWidth = 0.72;
+  ctx.lineJoin = 'round';
+  for (const s of STRANDS) {
+    const li = Math.floor((((s.u0 % (Math.PI*2)) + Math.PI*2) % (Math.PI*2)) / (Math.PI*2) * LAYERS) % LAYERS;
+    const bias = D.layerBias[li];
+    const tint = bias > 0.08 ? '235,215,125' : (bias < -0.08 ? '115,225,235' : '210,222,255');
+    ctx.beginPath();
+    let lastA = 0.18;
+    for (let k = 0; k <= s.segs; k++) {
+      const u = s.u0 + (s.du * k) / s.segs;
+      const v = s.v0 + (s.dv * k) / s.segs;
+      const [x, y, z] = surf(u, v);
+      const [px, py, pz] = proj(x, y, z);
+      lastA = clamp(0.08 + (0.56 - pz * 0.34) * 0.34, 0.06, 0.32);
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = `rgba(${tint},${lastA})`;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Luminous core hole glow
+  const [hx, hy] = proj(0, 0, 0);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const glow = ctx.createRadialGradient(hx + S * 0.12, hy, 4, hx, hy, S * 0.30);
+  glow.addColorStop(0, D.phase === 'think' ? 'rgba(255,235,175,0.62)' : 'rgba(225,245,255,0.58)');
+  glow.addColorStop(0.36, D.phase === 'think' ? 'rgba(245,175,65,0.22)' : 'rgba(130,210,240,0.20)');
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(hx, hy, S * 0.30, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+
+  // 480 reactive silhouette spikes driven by REAL per-layer firing intensity!
+  for (const sp of SPIKES) {
+    const nu = Math.cos(sp.u) * Math.cos(sp.v), nv = Math.sin(sp.u) * Math.cos(sp.v), nw = Math.sin(sp.v);
+    const nx = nu * csp - nv * ssp, ny = nu * ssp + nv * csp;
+    const nz2 = -nx * syY + nw * cyY;
+    const nz3 = ny * sxX + nz2 * cxX;
+    if (Math.abs(nz3) > 0.27) continue;
+    const [x, y, z] = surf(sp.u, sp.v);
+    const [px, py, pz] = proj(x, y, z);
+    if (pz > 0.85) continue;
+    const li = Math.floor((sp.u / (Math.PI * 2)) * LAYERS) % LAYERS;
+    const boost = clamp(1.0 + D.layerPulse[li] * 0.62 + D.layerTop1W[li] * 1.1, 1.0, 2.05);
+    const k = (1.07 + (1 - Math.abs(nz3)) * 0.07) * boost;
+    const [qx, qy] = proj(x * k, y * k, z * k);
+    const a = clamp(0.55 - pz * 0.25, 0.28, 0.78);
+    const isF = FULL_ATTN.has(li);
+    ctx.strokeStyle = isF ? `rgba(255,215,120,${a})` : `rgba(220,235,255,${a})`;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(qx, qy); ctx.stroke();
+    ctx.fillStyle = isF ? `rgba(255,220,90,${Math.min(1,a+0.35)})` : `rgba(255,255,255,${Math.min(1,a+0.35)})`;
+    ctx.beginPath(); ctx.arc(qx, qy, 1.75, 0, Math.PI * 2); ctx.fill();
+  }
+
+  for (const d of HOLE_DOTS) {
+    const [x, y, z] = surf(d.u, d.v);
+    const [px, py] = proj(x, y, z);
+    ctx.fillStyle = d.c;
+    ctx.beginPath(); ctx.arc(px, py, 2.3, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+
+  // HUD chrome overlays inside Torus panel
+  const spinDeg = ((143.2 - t * spinSpeed) % 360 + 360) % 360;
+  ft(ctx, 'MOE NEURAL TORUS', 14, 16, C.white, 10, 700);
+  ft(ctx, '1,650 STRANDS · 40 LAYER SECTORS · 10,240 EXPERTS', 14, 29, C.dim, 8, 600);
+  ft(ctx, `SPIN ${spinDeg.toFixed(1)}° · NV4 LOCK`, w - 14, 16, C.dim, 8.5, 600, 'right');
+  ft(ctx, `PHASE · ${D.phase.toUpperCase()} · ${D.tps.toFixed(1)} TOK/S`, w - 14, 29, D.phase === 'think' ? C.yellow : C.cyan, 8, 700, 'right');
+
+  // Left degree / layer ticks
+  for (const [lbl, yp] of [['L00', 0.13], ['L15', 0.36], ['L39', 0.80]]) {
+    const y = yp * h;
+    sline(ctx, 0, y, 13, y, C.dim, 1);
+    ft(ctx, lbl, 17, y + 3, C.dim, 8, 600);
+  }
+  const arrowY = (0.16 + ((spinDeg / 360) * 0.62)) * h;
+  ctx.fillStyle = C.orange;
+  ctx.beginPath(); ctx.moveTo(2, arrowY - 5); ctx.lineTo(10, arrowY); ctx.lineTo(2, arrowY + 5); ctx.fill();
+
+  // Floating Targeting Reticle + Scan Callout
+  const pkL = D.peakIdx >= 0 ? Math.floor(D.peakIdx / EXPERTS) : 31;
+  const pkE = D.peakIdx >= 0 ? (D.peakIdx % EXPERTS) : D.layerTop1E[31];
+  const pkPct = D.peakIdx >= 0 ? D.pct[D.peakIdx].toFixed(1) : '0.0';
+  const scanY = h * 0.25;
+  const rx = w * 0.20 - 16, ry = scanY + 16;
+  ctx.strokeStyle = '#c8d0e0'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(rx, ry, 7, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(rx, ry, 2.5, 0, Math.PI * 2); ctx.stroke();
+  sline(ctx, rx - 11, ry, rx - 7, ry, '#c8d0e0', 1); sline(ctx, rx + 7, ry, rx + 11, ry, '#c8d0e0', 1);
+  sline(ctx, rx, ry - 11, rx, ry - 7, '#c8d0e0', 1); sline(ctx, rx, ry + 7, rx, ry + 11, '#c8d0e0', 1);
+  ctx.fillStyle = 'rgba(8,14,24,0.88)';
+  ctx.fillRect(w * 0.20, scanY, 224, 34);
+  ctx.strokeStyle = '#3a465c'; ctx.strokeRect(w * 0.20, scanY, 224, 34);
+  ft(ctx, `[MOE SCAN · L${String(pkL).padStart(2,'0')} ${FULL_ATTN.has(pkL)?'FULL-ATTN':'DELTANET'}]`, w * 0.20 + 8, scanY + 13, C.cyan, 8, 700);
+  ft(ctx, `PEAK E#${pkE} · ${pkPct}% PASSES · WT ${(D.layerTop1W[pkL]*100).toFixed(1)}%`, w * 0.20 + 8, scanY + 26, C.white, 8, 600);
+
+  // Bottom Orange Signal Box (live engine telemetry summary)
+  const boxW = Math.min(w - 20, 410);
+  ctx.fillStyle = 'rgba(7,13,24,0.92)';
+  ctx.fillRect(10, h - 62, boxW, 34);
+  ctx.strokeStyle = C.orange; ctx.strokeRect(10, h - 62, boxW, 34);
+  ft(ctx, `STEP #${D.steps.toLocaleString()}  |  ${D.phase.toUpperCase()}  |  ${(D.stepUs/1000).toFixed(2)} MS  |  DFLASH2 ${D.dflash.toFixed(2)}×`, 16, h - 47, C.orange, 8, 700);
+  ft(ctx, `PINNED ${(D.resCounts[2]||0).toLocaleString()} · CACHED ${(D.resCounts[1]||0).toLocaleString()} · HOST ${(D.resCounts[0]||0).toLocaleString()}  |  LOOP ${D.loopScore.toFixed(2)}`, 16, h - 34, C.white, 8, 600);
+  ft(ctx, `TOP 10% EXP = ${D.top10Share.toFixed(1)}% MASS · TOP 25% = ${D.top25Share.toFixed(1)}% · TOP 50% = ${D.top50Share.toFixed(1)}% · COLD <1% = ${D.coldUnder1Pct.toFixed(1)}%`, 10, h - 14, C.dim, 7.5, 500);
+  ft(ctx, `A-INT6 6-BIT EXPERTS · INT8 DENSE + 20.8 GB ENGRAMS · FP8 2.00M KV RAM POOL · TP2 NV4`, 10, h - 4, C.dim, 7.5, 500);
+}
+
+/* ================= 2. ROUTER ENTROPY Z-WALK ================= */
+function drawWalk() {
+  const f = fitCanvas(document.getElementById('cvWalk'));
+  if (!f) return;
+  const { ctx, w, h } = f;
+  ctx.fillStyle = C.panel; ctx.fillRect(0, 0, w, h);
+
+  const padL = 32, padR = 8, padT = 12, padB = 16;
+  const lo = -2.0, hi = 2.0;
+  const arr = D.zWalk;
+  const X = (i) => padL + (i / (arr.length - 1)) * (w - padL - padR);
+  const Y = (v) => padT + ((hi - v) / (hi - lo)) * (h - padT - padB);
+
+  ctx.fillStyle = 'rgba(255,53,87,0.10)';
+  ctx.fillRect(padL, Y(hi), w - padL - padR, Y(1.2) - Y(hi));
+  ctx.fillStyle = 'rgba(60,240,143,0.10)';
+  ctx.fillRect(padL, Y(-1.2), w - padL - padR, Y(lo) - Y(-1.2));
+  ft(ctx, 'HIGH ENTROPY / EXPLORE', padL + 4, Y(hi) + 10, C.red, 7, 700);
+  ft(ctx, 'SHARP ROUTER / LOCKED', padL + 4, Y(lo) - 4, C.green, 7, 700);
+
+  sline(ctx, padL, Y(1.2), w - padR, Y(1.2), C.red, 1, [4, 3]);
+  sline(ctx, padL, Y(0), w - padR, Y(0), 'rgba(230,240,255,0.65)', 1);
+  sline(ctx, padL, Y(-1.2), w - padR, Y(-1.2), C.green, 1, [4, 3]);
+  ctx.strokeStyle = C.line; ctx.strokeRect(padL, padT, w - padL - padR, h - padT - padB);
+
+  ft(ctx, '+1.2σ', 3, Y(1.2) + 3, C.red, 7.5, 600);
+  ft(ctx, '0', 12, Y(0) + 3, C.dim, 7.5, 600);
+  ft(ctx, '−1.2σ', 3, Y(-1.2) + 3, C.green, 7.5, 600);
+  ft(ctx, '← LIVE WINDOW', padL, h - 4, C.dim, 7.5, 600);
+  ft(ctx, 'NOW', w - padR, h - 4, C.dim, 7.5, 600, 'right');
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(143,227,255,0.55)'; ctx.shadowBlur = 8;
+  ctx.lineWidth = 1.45; ctx.lineJoin = 'round'; ctx.strokeStyle = C.cyan;
+  ctx.beginPath();
+  for (let i = 0; i < arr.length; i++) {
+    const y = Y(arr[i]);
+    if (i === 0) ctx.moveTo(X(i), y); else ctx.lineTo(X(i), y);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  for (let i = 1; i < arr.length; i++) {
+    if (arr[i] > 1.2 && arr[i-1] > 1.2) {
+      sline(ctx, X(i-1), Y(arr[i-1]), X(i), Y(arr[i]), '#ff8aa0', 1.7);
+    } else if (arr[i] < -1.2 && arr[i-1] < -1.2) {
+      sline(ctx, X(i-1), Y(arr[i-1]), X(i), Y(arr[i]), C.green, 1.7);
+    }
+  }
+  for (let i = 6; i < arr.length; i += 10) {
+    if (arr[i] < -1.1) {
+      const x = X(i), y = Y(arr[i]);
+      ctx.fillStyle = C.green; ctx.beginPath(); ctx.moveTo(x, y - 1); ctx.lineTo(x - 3.5, y + 5.5); ctx.lineTo(x + 3.5, y + 5.5); ctx.fill();
+    } else if (arr[i] > 1.1) {
+      const x = X(i), y = Y(arr[i]);
+      ctx.fillStyle = C.red; ctx.beginPath(); ctx.moveTo(x, y + 1); ctx.lineTo(x - 3.5, y - 5.5); ctx.lineTo(x + 3.5, y - 5.5); ctx.fill();
+    }
+  }
+}
+
+/* ================= 3. LAYER PHASE CONE ================= */
+const CONE_PTS = Array.from({ length: 85 }, () => ({ d: Math.random(), lat: (Math.random() - 0.5) * 0.7 }));
+
+function drawPhase(t) {
+  const f = fitCanvas(document.getElementById('cvPhase'));
+  if (!f) return;
+  const { ctx, w, h } = f;
+  ctx.fillStyle = C.panel; ctx.fillRect(0, 0, w, h);
+
+  const ox = 16, oy = h * 0.50;
+  const realTilt = D.activeExp > 0 ? clamp((D.outSpec - D.thinkSpec) / D.activeExp * 0.45, -0.18, 0.18) : 0;
+  const tilt = realTilt + Math.sin(t * 0.35) * 0.03;
+
+  ctx.strokeStyle = '#253552'; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { const x = ox + ((w - ox - 8) * i) / 4; ctx.beginPath(); ctx.moveTo(x, 8); ctx.lineTo(x, h - 8); ctx.stroke(); }
+  for (let i = 0; i <= 3; i++) { const y = 8 + ((h - 16) * i) / 3; ctx.beginPath(); ctx.moveTo(ox, y); ctx.lineTo(w - 8, y); ctx.stroke(); }
+
+  const edge = (side, d) => {
+    const spread = 0.11 + d * 0.68;
+    return [ox + d * (w - ox - 10), oy + (side * spread + tilt * d) * (h * 0.82)];
+  };
+
+  ctx.beginPath();
+  const p0 = edge(-1, 0); ctx.moveTo(p0[0], p0[1]);
+  for (let d = 0; d <= 1.001; d += 0.05) { const p = edge(-1, d); ctx.lineTo(p[0], p[1]); }
+  for (let d = 1; d >= 0; d -= 0.05) { const p = edge(1, d); ctx.lineTo(p[0], p[1]); }
+  ctx.closePath();
+  const grd = ctx.createLinearGradient(ox, oy, w, oy);
+  grd.addColorStop(0, 'rgba(34,211,238,0.10)');
+  grd.addColorStop(1, 'rgba(95,24,48,0.42)');
+  ctx.fillStyle = grd; ctx.fill();
+
+  ctx.save(); ctx.setLineDash([5, 4]); ctx.strokeStyle = '#4a6a9a'; ctx.lineWidth = 1.2;
+  for (const s of [-1, 1]) {
+    ctx.beginPath();
+    for (let d = 0; d <= 1.001; d += 0.05) { const p = edge(s, d); if (d === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); }
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Flowing golden field lines
+  ctx.save(); ctx.setLineDash([7, 6]); ctx.lineDashOffset = -t * (30 + D.tps * 0.12);
+  ctx.strokeStyle = 'rgba(255,210,63,0.82)'; ctx.lineWidth = 1.4;
+  for (const lat of [-0.45, -0.18, 0.18, 0.45]) {
+    ctx.beginPath();
+    for (let d = 0.08; d <= 1.001; d += 0.05) {
+      const sp = 0.11 + d * 0.68;
+      const x = ox + d * (w - ox - 10), y = oy + (lat * sp + tilt * d) * (h * 0.82);
+      if (d === 0.08) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Central 1:1 spine
+  sline(ctx, ox, oy, w - 10, oy + tilt * (h * 0.82), 'rgba(255,255,255,0.92)', 1.8);
+
+  // Drifting particles
+  const spd = 0.0028 + Math.min(0.012, D.tps * 0.000025);
+  for (const pt of CONE_PTS) {
+    if (!SNAP) { pt.d += spd; if (pt.d > 1) { pt.d = 0; pt.lat = (Math.random() - 0.5) * 0.7; } }
+    const sp = 0.11 + pt.d * 0.68;
+    const x = ox + pt.d * (w - ox - 10), y = oy + (pt.lat * sp + tilt * pt.d) * (h * 0.82);
+    ctx.fillStyle = `rgba(255,245,200,${0.25 + pt.d * 0.7})`;
+    ctx.fillRect(x, y, 0.8 + pt.d * 1.5, 0.8 + pt.d * 1.5);
+  }
+
+  // Real milestone layers placed by their actual Think-vs-Out bias!
+  const milestones = [['L01 PLE', 1], ['L07 FA', 7], ['L15 FA', 15], ['L23 FA', 23], ['L39 HD', 39]];
+  let lastX = w - 28, lastY = oy;
+  for (const [lab, li] of milestones) {
+    const d = 0.12 + (li / 39) * 0.80;
+    const lat = clamp(-D.layerBias[li] * 1.4, -0.58, 0.58);
+    const sp = 0.11 + d * 0.68;
+    const x = ox + d * (w - ox - 10), y = oy + (lat * sp + tilt * d) * (h * 0.82);
+    ft(ctx, lab, x + 4, y - 3, li === 1 ? C.cyan : C.white, 7.5, 700);
+    ctx.fillStyle = li === 1 ? C.cyan : C.yellow;
+    ctx.beginPath(); ctx.arc(x, y, 2.2, 0, Math.PI * 2); ctx.fill();
+    if (li === 39) { lastX = x; lastY = y; }
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.arc(lastX, lastY, 12, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = C.white; ctx.beginPath(); ctx.arc(lastX, lastY, 6, 0, Math.PI * 2); ctx.stroke();
+
+  ft(ctx, '↑ THINK BIAS', 10, 14, C.yellow, 8, 600);
+  ft(ctx, '↓ OUTPUT BIAS', 10, h - 6, C.cyan, 8, 600);
+  ft(ctx, 'DEPTH L00→L39', w - 8, h - 6, C.dim, 8, 600, 'right');
+}
+
+/* ================= 4. THINK vs OUT DEPTH BOWTIE ================= */
+function drawBowtie() {
+  const f = fitCanvas(document.getElementById('cvBow'));
+  if (!f) return;
+  const { ctx, w, h } = f;
+  ctx.fillStyle = C.panel; ctx.fillRect(0, 0, w, h);
+
+  const N = 14;
+  const up = [], dn = [];
+  let maxV = 1;
+  for (let b = 0; b < N; b++) {
+    const l0 = Math.floor((b / N) * LAYERS), l1 = Math.max(l0 + 1, Math.floor(((b + 1) / N) * LAYERS));
+    let th = 0, ou = 0, c = 0;
+    for (let l = l0; l < l1; l++) { th += D.layerThSpec[l]; ou += D.layerOuSpec[l]; c++; }
+    const tv = c ? th / c : 10, ov = c ? ou / c : 10;
+    up.push(tv); dn.push(ov);
+    maxV = Math.max(maxV, tv, ov);
+  }
+
+  const chartW = w * 0.56, mid = h * 0.52, amp = h * 0.37;
+  const bw = (chartW - 6) / N;
+
+  ctx.beginPath();
+  ctx.moveTo(4, mid - (up[0] / maxV) * amp);
+  for (let i = 0; i < N; i++) {
+    const x0 = 4 + i * bw, y = mid - (up[i] / maxV) * amp;
+    ctx.lineTo(x0, y); ctx.lineTo(x0 + bw, y);
+  }
+  for (let i = N - 1; i >= 0; i--) {
+    const x0 = 4 + i * bw, y = mid + (dn[i] / maxV) * amp;
+    ctx.lineTo(x0 + bw, y); ctx.lineTo(x0, y);
+  }
+  ctx.closePath(); ctx.fillStyle = C.navy; ctx.fill();
+
+  ctx.strokeStyle = C.green; ctx.lineWidth = 1.5; ctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    const x0 = 4 + i * bw, y = mid - (up[i] / maxV) * amp;
+    if (i === 0) ctx.moveTo(x0, y); else ctx.lineTo(x0, y);
+    ctx.lineTo(x0 + bw, y);
+  }
+  ctx.stroke();
+
+  ctx.strokeStyle = C.salmon; ctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    const x0 = 4 + i * bw, y = mid + (dn[i] / maxV) * amp;
+    if (i === 0) ctx.moveTo(x0, y); else ctx.lineTo(x0, y);
+    ctx.lineTo(x0 + bw, y);
+  }
+  ctx.stroke();
+
+  sline(ctx, 4, mid, chartW, mid, C.yellow, 1.2);
+  ft(ctx, 'THINK SPEC / LAYER', 8, 12, C.green, 7, 700);
+  ft(ctx, 'OUTPUT SPEC / LAYER', 8, h - 14, C.salmon, 7, 700);
+  ft(ctx, 'GOLD = 1:1 EQUATOR · L00→L39', 8, h - 5, C.yellow, 6.5, 600);
+  sline(ctx, chartW + 4, 8, chartW + 4, h - 8, 'rgba(230,240,255,0.45)', 1);
+
+  const thTot = D.phaseCounts.think || 0, ouTot = D.phaseCounts.answer || 0;
+  const rx = chartW + 10;
+  ft(ctx, 'THINK TOKENS', rx, 19, C.dim, 7, 600);
+  ft(ctx, fmtK(thTot), rx, 34, C.green, 13, 700);
+  ft(ctx, 'OUTPUT TOKENS', rx, 50, C.dim, 7, 600);
+  ft(ctx, fmtK(ouTot), rx, 65, C.cyan, 13, 700);
+  ft(ctx, 'THINK : OUT', rx, 81, C.dim, 7, 600);
+  const rat = ouTot > 0 ? `${(thTot / ouTot).toFixed(2)} : 1` : '—';
+  ft(ctx, rat, rx, 96, C.white, 12.5, 700);
+  ft(ctx, 'WIDTH = SPECIALISTS/LAYER', rx, h - 6, C.dim, 6.5, 500);
+}
+
+/* ================= 5. PARETO CONCENTRATION CURVE (ASK CURVE) ================= */
+function drawPareto(t) {
+  const f = fitCanvas(document.getElementById('cvPareto'));
+  if (!f) return;
+  const { ctx, w, h } = f;
+  ctx.fillStyle = C.panel; ctx.fillRect(0, 0, w, h);
+
+  ft(ctx, 'EXPERT PARETO', 8, 13, C.white, 9.5, 700);
+  ctx.strokeStyle = C.green; ctx.strokeRect(102, 3, 66, 13);
+  ft(ctx, 'POWER LAW', 106, 13, C.green, 7.5, 700);
+  ft(ctx, 'CUMULATIVE ACTIVATION MASS', 175, 13, C.dim, 7.5, 600);
+  ft(ctx, 'TOP 20%', w - 62, 13, C.dim, 7.5, 600, 'right');
+  ft(ctx, `${D.top20Share.toFixed(1)}%`, w - 8, 15, C.white, 12.5, 700, 'right');
+  ft(ctx, `TOP 50% EXPERTS CARRY ${D.top50Share.toFixed(1)}% OF ALL TOP-8 ACTIVATIONS · BOTTOM 50% = ${(100 - D.top50Share).toFixed(1)}%`, w - 8, 27, C.yellow, 7, 700, 'right');
+
+  const x0 = 36, x1 = w - 10, y0 = 34, y1 = h - 32;
+  const X = (p) => x0 + (p / 100) * (x1 - x0);
+  const Y = (m) => y1 - (m / 100) * (y1 - y0);
+
+  // Uniform baseline diagonal
+  sline(ctx, X(0), Y(0), X(100), Y(100), 'rgba(148,178,224,0.22)', 1, [3, 3]);
+
+  // Shaded area under real Pareto curve
+  ctx.fillStyle = 'rgba(100,180,255,0.13)';
+  ctx.beginPath(); ctx.moveTo(X(0), y1);
+  for (let p = 0; p <= 100; p++) ctx.lineTo(X(p), Y(D.paretoCurve[p]));
+  ctx.lineTo(X(100), y1); ctx.closePath(); ctx.fill();
+
+  ctx.strokeStyle = C.cyan; ctx.lineWidth = 2; ctx.beginPath();
+  for (let p = 0; p <= 100; p++) {
+    if (p === 0) ctx.moveTo(X(p), Y(D.paretoCurve[p]));
+    else ctx.lineTo(X(p), Y(D.paretoCurve[p]));
+  }
+  ctx.stroke();
+
+  // 80% / 50% guides + cold tail highlight
+  sline(ctx, x0, Y(80), x1, Y(80), C.yellow, 1, [3, 3]);
+  sline(ctx, X(75), y0, X(75), y1, C.yellow, 1, [3, 3]);
+  ctx.fillStyle = 'rgba(255,210,63,0.08)';
+  ctx.fillRect(X(75), y0, x1 - X(75), y1 - y0);
+
+  for (const p of [0, 25, 50, 75, 100]) {
+    ft(ctx, `${p}%`, x0 - 4, Y(p) + 3, C.dim, 7, 600, 'right');
+    ft(ctx, `${p}%`, X(p), y1 + 10, C.dim, 7, 600, p === 100 ? 'right' : 'center');
+  }
+  sline(ctx, x0, y1, x1, y1, C.line, 1);
+
+  // Glowing live dot at 20% + yellow box at 50%
+  const nx = X(20), ny = Y(D.top20Share);
+  ctx.save(); ctx.shadowColor = '#fff'; ctx.shadowBlur = 10; ctx.fillStyle = C.white;
+  ctx.beginPath(); ctx.arc(nx, ny, 3.8, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+
+  const fx = X(50), fy = Y(D.top50Share);
+  ctx.fillStyle = C.yellow; ctx.fillRect(fx - 3.5, fy - 3.5, 7, 7);
+  ctx.strokeStyle = C.yellow; ctx.strokeRect(fx - 6.5, fy - 6.5, 13, 13);
+  const cutTxt = `● 50% CUT = ${D.top50Share.toFixed(1)}% MASS`;
+  const cutY = Math.max(y0 + 10, fy - 10);
+  ctx.font = `700 7.5px ${FONT}`;
+  const cutW = ctx.measureText(cutTxt).width + 8;
+  ctx.fillStyle = 'rgba(10,18,32,0.88)';
+  ctx.fillRect(fx + 9, cutY - 8.5, cutW, 11);
+  ft(ctx, cutTxt, fx + 13, cutY, C.yellow, 7.5, 700, 'left');
+
+  // Inset tier breakdown table tucked cleanly in bottom-right empty space under the curve
+  const boxW = 212, boxH = 46;
+  const bx = x1 - boxW - 6, by = y1 - boxH - 4;
+  ctx.fillStyle = 'rgba(8,14,24,0.92)'; ctx.fillRect(bx, by, boxW, boxH);
+  ctx.strokeStyle = C.line; ctx.strokeRect(bx, by, boxW, boxH);
+  ft(ctx, 'EXPERT TIER     COUNT     ACT SHARE', bx + 6, by + 10, C.dim, 6.8, 600);
+  ft(ctx, 'TOP 10% HOT', bx + 6, by + 21, C.text, 6.8, 600); ft(ctx, '1,024', bx + 100, by + 21, C.green, 6.8, 700); ft(ctx, `${D.top10Share.toFixed(1)}%`, bx + 162, by + 21, C.orange, 6.8, 700);
+  ctx.fillStyle = 'rgba(60,240,143,0.09)'; ctx.fillRect(bx + 2, by + 24, boxW - 4, 10);
+  ft(ctx, '● TOP 25% CORE', bx + 6, by + 32, C.white, 6.8, 700); ft(ctx, '2,560', bx + 100, by + 32, C.green, 6.8, 700); ft(ctx, `${D.top25Share.toFixed(1)}%`, bx + 162, by + 32, C.orange, 6.8, 700);
+  ft(ctx, 'COLD <1% PASS', bx + 6, by + 42, C.text, 6.8, 600); ft(ctx, `${Math.round(D.coldUnder1Pct*102.4)}`, bx + 100, by + 42, C.red, 6.8, 700); ft(ctx, `LONG TAIL`, bx + 156, by + 42, C.dim, 6.8, 600);
+
+  ft(ctx, `RANKED EXPERTS (0% HOTTEST → 100% COLDEST)  ·  UNIFORM TOP-8 BASELINE = 3.125%`, 8, h - 5, C.dim, 7, 600);
+}
+
+/* ================= 6. QUANT 2x2 ENGINE METRICS ================= */
+function ema(arr, n) {
+  if (!arr.length) return [];
+  const k = 2 / (n + 1), out = [];
+  let e = arr[0];
+  for (let i = 0; i < arr.length; i++) { e = arr[i] * k + e * (1 - k); out.push(e); }
+  return out;
+}
+
+function drawQuant() {
+  const f = fitCanvas(document.getElementById('cvQuant'));
+  if (!f) return;
+  const { ctx, w, h } = f;
+  ctx.fillStyle = C.panel; ctx.fillRect(0, 0, w, h);
+
+  const midX = w * 0.52, midY = h * 0.50, sideW = w * 0.21;
+  sline(ctx, midX, 0, midX, midY, C.line, 1);
+  sline(ctx, 0, midY, w, midY, C.line, 1);
+  sline(ctx, w - sideW, midY, w - sideW, h, C.line, 1);
+
+  // --- Top-Left: Live Throughput OHLC Candles + EMA9/EMA21 ---
+  const candles = D.tpsCandles.length ? D.tpsCandles : [{ o: 0, c: 0, hi: 10, lo: 0, v: 0.2 }];
+  const closes = candles.map(k => k.c);
+  const e9 = ema(closes, 9), e21 = ema(closes, 21);
+  const lo = Math.max(0, Math.min(...candles.map(k => k.lo)) * 0.85);
+  const hi = Math.max(lo + 20, Math.max(...candles.map(k => k.hi)) * 1.12);
+  const cW = midX - 38, cH = midY - 26;
+  const Yp = (v) => 24 + ((hi - v) / (hi - lo)) * (cH - 20);
+  const Xc = (i) => 8 + (i + 0.5) * (cW / Math.max(1, candles.length));
+  const cw = Math.max(2, (cW / Math.max(1, candles.length)) * 0.65);
+
+  ft(ctx, 'DECODE TOK/S', 8, 10, C.yellow, 7.5, 700);
+  ft(ctx, `H ${hi.toFixed(0)}  L ${lo.toFixed(0)}  C ${closes[closes.length-1].toFixed(1)}`, 86, 10, C.dim, 7, 600);
+  ft(ctx, '— EMA 9', 8, 20, C.cyan, 7, 600);
+  ft(ctx, '— EMA 21', 54, 20, C.orange, 7, 600);
+  const bull = e9[e9.length-1] >= e21[e21.length-1];
+  ft(ctx, bull ? '▲ SURGING' : '▼ COOLING', midX - 8, 20, bull ? C.green : C.cyan, 7, 700, 'right');
+
+  const strokeArr = (arr, col) => {
+    ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.beginPath();
+    arr.forEach((v, i) => { if (i === 0) ctx.moveTo(Xc(i), Yp(v)); else ctx.lineTo(Xc(i), Yp(v)); });
+    ctx.stroke();
+  };
+  strokeArr(e9, C.cyan); strokeArr(e21, C.orange);
+  candles.forEach((k, i) => {
+    const x = Xc(i), up = k.c >= k.o;
+    ctx.strokeStyle = up ? C.green : C.red; ctx.fillStyle = up ? C.green : C.red;
+    ctx.beginPath(); ctx.moveTo(x, Yp(k.hi)); ctx.lineTo(x, Yp(k.lo)); ctx.stroke();
+    ctx.fillRect(x - cw / 2, Math.min(Yp(k.o), Yp(k.c)), cw, Math.max(1.5, Math.abs(Yp(k.o) - Yp(k.c))));
+  });
+  for (let i = 0; i < 4; i++) {
+    const v = lo + ((hi - lo) * i) / 3;
+    ft(ctx, v.toFixed(0), midX - 4, Yp(v) + 3, C.dim, 7, 500, 'right');
+  }
+  const lastC = closes[closes.length - 1];
+  ctx.fillStyle = C.green; ctx.fillRect(midX - 42, clamp(Yp(lastC) - 6, 22, midY - 16), 38, 11);
+  ft(ctx, lastC.toFixed(0), midX - 23, clamp(Yp(lastC) + 3, 31, midY - 7), C.bg, 7.5, 700, 'center');
+
+  // --- Top-Right: Top 7 Hottest Experts Stacked Bars ---
+  const bx = midX + 8, bw = w - bx - 46, bh = Math.max(40, midY - 30);
+  ft(ctx, 'TOP 7 SUPERSTAR EXPERTS', w - 8, 10, C.dim, 7, 600, 'right');
+  const topList = D.topExperts.length ? D.topExperts : Array.from({ length: 7 }, (_, i) => ({ layer: i * 5, expert: D.layerTop1E[i * 5], pct: D.layerTop1W[i * 5] * 100 }));
+  const rowH = bh / Math.max(1, topList.length);
+  const barH = clamp(rowH - 3.5, 5.5, 8);
+  const maxPct = Math.max(10, ...topList.map(r => r.pct || 0));
+  topList.forEach((row, i) => {
+    const y = 14 + i * rowH;
+    const li = row.layer ?? row.l ?? 0, ei = row.expert ?? row.e ?? 0;
+    const pct = row.pct ?? (D.pct[li * EXPERTS + ei] || 0);
+    const yb = D.ybias[li * EXPERTS + ei] || 0;
+    const frac = clamp(pct / maxPct, 0.05, 1.0);
+    const thFrac = frac * clamp((1 + yb) * 0.5, 0.05, 0.95);
+    const ouFrac = frac - thFrac;
+    ft(ctx, `L${String(li).padStart(2,'0')}·${ei}`, bx, y + barH + 0.5, FULL_ATTN.has(li) ? C.yellow : C.dim, 7.2, 700);
+    const barX = bx + 42, maxW = Math.max(20, bw - 44);
+    ctx.fillStyle = C.yellow; ctx.fillRect(barX, y + 1.5, thFrac * maxW, barH);
+    ctx.fillStyle = C.cyan;   ctx.fillRect(barX + thFrac * maxW, y + 1.5, ouFrac * maxW, barH);
+    ft(ctx, `${pct.toFixed(1)}%`, w - 6, y + barH + 0.5, C.white, 7.2, 700, 'right');
+  });
+  ft(ctx, '■ THINK SHARE   ■ OUTPUT SHARE', bx, midY - 4, C.dim, 6.5, 500);
+
+  // --- Bottom: 4 Depth-Band Entropy vs Latency Divergence Strips ---
+  const sY = midY + 4, sH = h - sY - 4, sW = w - sideW - 72;
+  ft(ctx, 'LAYER BANDS · ENTROPY (SOLID) vs LATENCY (DASH) · 40-LAYER DEPTH PROFILE', 8, sY + 10, C.dim, 7, 600);
+  const bNames = ['L00–09', 'L10–19', 'L20–29', 'L30–39'];
+  const bCols  = [C.blue, C.purple, C.cyan, C.yellow];
+  const rH2 = (sH - 16) / 4;
+  bNames.forEach((nm, bi) => {
+    const y = sY + 16 + bi * rH2, mid = y + rH2 * 0.5;
+    ft(ctx, nm, 8, mid + 3, bCols[bi], 7.5, 700);
+    const ev = D.bandEnt[bi], lv = D.bandLat[bi], n = ev.length;
+    for (let k = 1; k < n; k++) {
+      const x0 = 46 + ((k-1)/(n-1))*sW, x1 = 46 + (k/(n-1))*sW;
+      const e0 = mid - (ev[k-1]-0.5)*(rH2*0.8), e1 = mid - (ev[k]-0.5)*(rH2*0.8);
+      const l0 = mid - (lv[k-1]-0.5)*(rH2*0.8), l1 = mid - (lv[k]-0.5)*(rH2*0.8);
+      ctx.beginPath(); ctx.moveTo(x0, e0); ctx.lineTo(x1, e1); ctx.lineTo(x1, l1); ctx.lineTo(x0, l0); ctx.closePath();
+      ctx.fillStyle = ev[k] > lv[k] ? 'rgba(60,240,143,0.24)' : 'rgba(255,53,87,0.24)'; ctx.fill();
+    }
+    ctx.strokeStyle = C.white; ctx.lineWidth = 1; ctx.beginPath();
+    ev.forEach((v, k) => { const x = 46 + (k/(n-1))*sW, yy = mid - (v-0.5)*(rH2*0.8); if (k===0) ctx.moveTo(x,yy); else ctx.lineTo(x,yy); });
+    ctx.stroke();
+    ctx.save(); ctx.setLineDash([3,2]); ctx.strokeStyle = bCols[bi]; ctx.beginPath();
+    lv.forEach((v, k) => { const x = 46 + (k/(n-1))*sW, yy = mid - (v-0.5)*(rH2*0.8); if (k===0) ctx.moveTo(x,yy); else ctx.lineTo(x,yy); });
+    ctx.stroke(); ctx.restore();
+    let latSum = 0; for (let l = bi*10; l < (bi+1)*10; l++) latSum += D.layerLat[l];
+    ft(ctx, `${Math.round(latSum/10)}µs`, 46 + sW + 4, mid + 3, C.white, 7, 600);
+  });
+
+  // Right sidebar: band bias bars (auto-spaced to never collide with footer!)
+  const sx = w - sideW + 8;
+  ft(ctx, 'BAND PHASE BIAS', sx, sY + 10, C.dim, 7, 600);
+  const availH = Math.max(40, h - (sY + 18) - 24);
+  const stepY = availH / 4;
+  bNames.forEach((nm, bi) => {
+    let bS = 0; for (let l = bi*10; l < (bi+1)*10; l++) bS += D.layerBias[l];
+    const z = clamp((bS / 10) * 3.0, -1.5, 1.5);
+    const y = sY + 17 + bi * stepY, midb = sx + 54;
+    ft(ctx, nm.slice(0,3), sx, y + 7, bCols[bi], 7, 700);
+    ctx.fillStyle = z >= 0 ? C.yellow : C.cyan;
+    ctx.fillRect(z >= 0 ? midb : midb + z * 16, y + 1, Math.abs(z) * 16, 6.5);
+    ft(ctx, `${z>=0?'+':''}${(bS*10).toFixed(0)}%`, w - 8, y + 7, z >= 0 ? C.yellow : C.cyan, 7, 700, 'right');
+  });
+  ft(ctx, `PLE ${(D.layerGate[1]*100).toFixed(0)}% · ENT ${D.layerEnt[20].toFixed(2)}`, sx, h - 6, C.cyan, 7, 600);
+}
+
+/* ================= 7. MANIFOLD ANALYTICS 2x2 (EDGE) ================= */
+function drawEdge() {
+  const f = fitCanvas(document.getElementById('cvEdge'));
+  if (!f) return;
+  const { ctx, w, h } = f;
+  ctx.fillStyle = C.panel; ctx.fillRect(0, 0, w, h);
+
+  const midX = w / 2, midY = h / 2;
+  sline(ctx, midX, 0, midX, h, C.line, 1);
+  sline(ctx, 0, midY, w, midY, C.line, 1);
+
+  const cell = (x, y, cw, ch, title, stat, fn) => {
+    ft(ctx, title, x + 6, y + 11, C.dim, 7, 600);
+    ft(ctx, stat, x + cw - 6, y + 11, C.white, 7.5, 700, 'right');
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y + 15, cw, ch - 15); ctx.clip(); fn(); ctx.restore();
+  };
+
+  // Top-left: Think vs Output Specialization KDE (from all 10,240 experts!)
+  cell(0, 0, midX, midY, 'SPECIALIZATION DENSITY · 10,240 EXPERTS', `ACT ${D.activeExp.toLocaleString()}`, () => {
+    const x0 = 12, x1 = midX - 8, y0 = 20, y1 = midY - 18;
+    const maxB = Math.max(1, ...D.biasBinsTh, ...D.biasBinsOu);
+    const Xb = (i) => x0 + (i / 59) * (x1 - x0);
+    const Yb = (v) => y1 - (v / maxB) * (y1 - y0 - 4);
+    // Output (cyan)
+    ctx.fillStyle = 'rgba(143,227,255,0.28)'; ctx.strokeStyle = C.cyan; ctx.beginPath();
+    ctx.moveTo(Xb(0), y1);
+    for (let i = 0; i < 60; i++) ctx.lineTo(Xb(i), Yb(D.biasBinsOu[i]));
+    ctx.lineTo(Xb(59), y1); ctx.closePath(); ctx.fill(); ctx.stroke();
+    // Think (amber/green)
+    ctx.fillStyle = 'rgba(60,240,143,0.26)'; ctx.strokeStyle = C.green; ctx.beginPath();
+    ctx.moveTo(Xb(0), y1);
+    for (let i = 0; i < 60; i++) ctx.lineTo(Xb(i), Yb(D.biasBinsTh[i]));
+    ctx.lineTo(Xb(59), y1); ctx.closePath(); ctx.fill(); ctx.stroke();
+    sline(ctx, Xb(30), y0, Xb(30), y1, C.yellow, 1, [2, 3]);
+    ft(ctx, '100% OUT', x0, y1 + 11, C.cyan, 7, 600);
+    ft(ctx, '1:1', Xb(30), y1 + 11, C.dim, 7, 600, 'center');
+    ft(ctx, '100% THINK', x1, y1 + 11, C.green, 7, 600, 'right');
+  });
+
+  // Top-right: 5-Min Total Power (orange) + Decode Throughput (green) + VRAM Residency Bar
+  const g0p = Math.round(D.gpus[0]?.power || 0), g1p = Math.round(D.gpus[1]?.power || 0);
+  cell(midX, 0, midX, midY, '5-MIN POWER (W) & DECODE RATE · TP2', `${g0p + g1p}W NOW`, () => {
+    const x0 = midX + 8, x1 = w - 8, y0 = 20, y1 = midY * 0.62;
+    const n = Math.max(2, D.pwrHist.length);
+    const maxP = Math.max(420, ...D.pwrHist);
+    const maxA = Math.max(80, ...D.actHist);
+    // Shaded area under throughput
+    ctx.fillStyle = 'rgba(60,240,143,0.14)'; ctx.beginPath(); ctx.moveTo(x0, y1);
+    D.actHist.forEach((v, i) => ctx.lineTo(x0 + (i/(n-1))*(x1-x0), y1 - clamp(v/maxA,0,1)*(y1-y0)));
+    ctx.lineTo(x1, y1); ctx.closePath(); ctx.fill();
+    // Throughput green line
+    ctx.strokeStyle = C.green; ctx.lineWidth = 1.3; ctx.beginPath();
+    D.actHist.forEach((v, i) => {
+      const x = x0 + (i/(n-1))*(x1-x0), y = y1 - clamp(v/maxA,0,1)*(y1-y0);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    // Total dual-GPU power orange line
+    ctx.strokeStyle = C.orange; ctx.lineWidth = 1.4; ctx.beginPath();
+    D.pwrHist.forEach((v, i) => {
+      const x = x0 + (i/(n-1))*(x1-x0), y = y1 - clamp(v/maxP,0,1)*(y1-y0);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(10,18,32,0.82)';
+    ctx.fillRect(x0, y0, 108, 22);
+    ft(ctx, `PWR ${g0p+g1p}W (${g0p}+${g1p})`, x0 + 3, y0 + 9, C.orange, 7, 700, 'left');
+    ft(ctx, `PEAK ${D.peakTps.toFixed(0)} T/S`, x0 + 3, y0 + 19, C.green, 7, 700, 'left');
+    // Residency stacked bar below
+    const by = midY * 0.81, bw = x1 - x0;
+    const pinF = (D.resCounts[2]||0) / N_PTS, cacF = (D.resCounts[1]||0) / N_PTS, hstF = (D.resCounts[0]||0) / N_PTS;
+    ft(ctx, `EXPERT RESIDENCY · PIN ${(pinF*100).toFixed(0)}% · CACHE ${(cacF*100).toFixed(0)}% · HOST ${(hstF*100).toFixed(0)}%`, x0, by - 5, C.dim, 6.5, 600);
+    ctx.fillStyle = C.green; ctx.fillRect(x0, by, bw * pinF, 9);
+    ctx.fillStyle = C.cyan;  ctx.fillRect(x0 + bw * pinF, by, bw * cacF, 9);
+    ctx.fillStyle = C.red;   ctx.fillRect(x0 + bw * (pinF + cacF), by, bw * hstF, 9);
+  });
+
+  // Bottom-left: CUSUM Routing Drift / Loop Detector
+  const curS = D.cusum[D.cusum.length - 1] || 0;
+  cell(0, midY, midX, midY, 'CUSUM · ROUTING DRIFT & LOOP DETECTOR', `S ${curS.toFixed(2)}`, () => {
+    const x0 = 12, x1 = midX - 10, y0 = midY + 20, y1 = h - 18;
+    const Yc = (v) => y1 - (v / 6) * (y1 - y0);
+    sline(ctx, x0, Yc(4.5), x1, Yc(4.5), C.red, 1, [4, 3]);
+    ft(ctx, 'ALARM h=4.5', x1, Yc(4.5) - 4, C.red, 7, 700, 'right');
+    ctx.fillStyle = 'rgba(255,155,31,0.28)'; ctx.beginPath(); ctx.moveTo(x0, y1);
+    D.cusum.forEach((v, i) => ctx.lineTo(x0 + (i / (D.cusum.length - 1)) * (x1 - x0), Yc(v)));
+    ctx.lineTo(x1, y1); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = C.orange; ctx.lineWidth = 1.3; ctx.beginPath();
+    D.cusum.forEach((v, i) => {
+      const x = x0 + (i / (D.cusum.length - 1)) * (x1 - x0);
+      if (i === 0) ctx.moveTo(x, Yc(v)); else ctx.lineTo(x, Yc(v));
+    });
+    ctx.stroke();
+    ft(ctx, `ROUTING LOCK ${D.loopScore.toFixed(2)}  |  STEERING REFUSAL ACTIVE`, 12, h - 5, C.dim, 7, 600);
+  });
+
+  // Bottom-right: Log-Binned Expert Usage Histogram
+  cell(midX, midY, midX, midY, 'EXPERT USAGE HISTOGRAM · LOG % PASSES', `COLD ${D.coldUnder1Pct.toFixed(0)}%`, () => {
+    const x0 = midX + 10, x1 = w - 8, y0 = midY + 20, y1 = h - 42;
+    const maxB = Math.max(1, ...D.usageHist);
+    const bw = (x1 - x0) / D.usageHist.length;
+    D.usageHist.forEach((v, i) => {
+      ctx.fillStyle = i < 16 ? 'rgba(255,53,87,0.72)' : '#9aa0ff';
+      const bh = (v / maxB) * (y1 - y0 - 2);
+      ctx.fillRect(x0 + i * bw + 0.5, y1 - bh, Math.max(1, bw - 1), bh);
+    });
+    // Uniform 3.125% marker with crisp dark pill
+    const uniX = x0 + ((Math.log10(3.125) + 1.52) / 3.35) * (x1 - x0);
+    sline(ctx, uniX, y0, uniX, y1, C.white, 1.3);
+    ctx.fillStyle = 'rgba(10,18,32,0.88)';
+    ctx.fillRect(uniX + 2, y0 + 1, 56, 10);
+    ft(ctx, 'UNIFORM 3.1%', uniX + 4, y0 + 9, C.white, 6.5, 700);
+    ft(ctx, `COLD <1%  ${D.coldUnder1Pct.toFixed(1)}%`, midX + 10, h - 26, C.red, 7.5, 600);
+    ft(ctx, `TOP 20% = ${D.top20Share.toFixed(1)}%`, w - 8, h - 26, C.white, 7.5, 700, 'right');
+    ft(ctx, `ACTIVE  ${D.activeExp.toLocaleString()} / 10,240`, midX + 10, h - 13, C.dim, 7.5, 600);
+    ft(ctx, `STEPS  ${D.steps.toLocaleString()}`, w - 8, h - 13, C.dim, 7.5, 600, 'right');
+  });
+}
+
+/* ================= CONTROLS & STREAMING ================= */
+async function cycleMode() {
+  const next = (D.mode + 1) % 3;
+  try {
+    const r = await fetch('/api/telem/mode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: next }) });
+    const d = await r.json();
+    if (typeof d.mode === 'number') D.mode = d.mode;
+  } catch (e) { D.mode = next; }
+  updateDOM();
+}
+
+function updateLeaderPath() {
+  const st = document.getElementById('stage');
+  const tc = document.getElementById('cvTorus');
+  const ev = document.getElementById('evList');
+  const p = document.getElementById('leaderPath');
+  if (!st || !tc || !ev || !p) return;
+  const sr = st.getBoundingClientRect(), tr = tc.getBoundingClientRect(), er = ev.getBoundingClientRect();
+  if (sr.width <= 0 || sr.height <= 0) return;
+  const x0 = ((tr.left + tr.width * 0.66 - sr.left) / sr.width) * 1000;
+  const y0 = ((tr.top + tr.height * 0.48 - sr.top) / sr.height) * 1000;
+  const x1 = ((er.left - 8 - sr.left) / sr.width) * 1000;
+  const y1 = ((er.top + er.height * 0.10 - sr.top) / sr.height) * 1000;
+  const mx = (x0 + x1) * 0.5;
+  p.setAttribute('d', `M ${x0.toFixed(1)} ${y0.toFixed(1)} C ${(mx + 12).toFixed(1)} ${y0.toFixed(1)}, ${(mx - 12).toFixed(1)} ${y1.toFixed(1)}, ${x1.toFixed(1)} ${y1.toFixed(1)}`);
+}
+window.addEventListener('resize', updateLeaderPath);
+
+function togglePoster() {
+  document.body.classList.toggle('poster-mode');
+  document.getElementById('btnLayout').classList.toggle('on', document.body.classList.contains('poster-mode'));
+  requestAnimationFrame(updateLeaderPath);
+}
+
+/* ================= ANIMATION LOOP ================= */
+const tStart = performance.now();
+let txTop = 0, txBot = 0;
+
+function renderAll(now) {
+  const t = SNAP ? 4.2 : (now - tStart) / 1000;
+  document.getElementById('hdrClock').textContent = utcShort() + ' UTC';
+  drawTorus(t);
+  drawWalk();
+  drawPhase(t);
+  drawBowtie();
+  drawPareto(t);
+  drawQuant();
+  drawEdge();
+
+  if (!SNAP) {
+    const topEl = document.getElementById('topTickerTrack');
+    const botEl = document.getElementById('botTickerTrack');
+    if (topEl && topEl.scrollWidth > 0) { txTop = (txTop + 0.85) % (topEl.scrollWidth / 2); topEl.style.transform = `translateX(${-txTop}px)`; }
+    if (botEl && botEl.scrollWidth > 0) { txBot = (txBot + 1.05) % (botEl.scrollWidth / 2); botEl.style.transform = `translateX(${-txBot}px)`; }
+    requestAnimationFrame(renderAll);
+  }
+}
+
+/* ================= BOOT ================= */
+(async function boot() {
+  renderFillGrid();
+  try {
+    const [rF, rC, rS] = await Promise.all([
+      fetch('/api/telem/frame?view=heat'),
+      fetch('/api/telem/cloud3d'),
+      fetch('/api/stats'),
+    ]);
+    if (rC.ok) ingestCloud3d(await rC.json());
+    if (rS.ok) ingestStats(await rS.json());
+    if (rF.ok) ingestFrame(await rF.json());
+  } catch (e) {}
+
+  updateLeaderPath();
+  renderAll(performance.now());
+  if (SNAP) return;
+
+  // Live 20 Hz SSE stream for frame telemetry
+  const es = new EventSource('/api/telem/stream?view=heat');
+  es.onmessage = (ev) => { try { ingestFrame(JSON.parse(ev.data)); } catch (e) {} };
+
+  // Poll 10,240-expert cloud3d & /api/stats at 0.5 Hz for Pareto/histogram/KV updates
+  setInterval(async () => {
+    try {
+      const [rC, rS] = await Promise.all([fetch('/api/telem/cloud3d'), fetch('/api/stats')]);
+      if (rC.ok) ingestCloud3d(await rC.json());
+      if (rS.ok) ingestStats(await rS.json());
+    } catch (e) {}
+  }, 2000);
+
+  // Typewriter cursor animation on newest trace row
+  setInterval(() => {
+    if (D.trace.length && D.traceTyped < 64) { D.traceTyped += 2; renderTrace(); }
+  }, 40);
+})();
+</script>
+</body>
+</html>

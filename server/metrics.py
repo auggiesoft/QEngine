@@ -318,6 +318,7 @@ class Metrics:
         page = os.path.join(here, "dashboard.html")
         viz_page = os.path.join(here, "visualizer.html")
         viz3d_page = os.path.join(here, "visualizer3d.html")
+        hud_page = os.path.join(here, "visualizer_hud.html")
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -377,6 +378,11 @@ class Metrics:
                         self._send(200, open(viz3d_page, "rb").read(), "text/html; charset=utf-8")
                     else:
                         self._send(404, "visualizer3d.html not found", "text/plain")
+                elif p in ("/hud", "/warroom", "/flashy"):
+                    if os.path.exists(hud_page):
+                        self._send(200, open(hud_page, "rb").read(), "text/html; charset=utf-8")
+                    else:
+                        self._send(404, "visualizer_hud.html not found", "text/plain")
                 elif p == "/api/telem/cloud3d":
                     d = me.telem.cloud3d() if me.telem is not None else {"available": False, "mode": 0}
                     self._send(200, json.dumps(d), "application/json")
