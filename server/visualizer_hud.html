@@ -333,7 +333,7 @@
 
   <!-- 1. ENGINE CORE (WALLET) -->
   <section class="panel" style="grid-area:wallet">
-    <div class="phdr"><span class="pt">● ENGINE CORE · QENGINE 2.4</span><span class="pg" id="tgCore" style="color:var(--green)">● ACTIVE</span></div>
+    <div class="phdr"><span class="pt">● ENGINE CORE · QENGINE 2.5</span><span class="pg" id="tgCore" style="color:var(--green)">● ACTIVE</span></div>
     <div class="pbody">
       <div class="core-box">
         <div style="display:flex;justify-content:space-between;align-items:center">
@@ -788,7 +788,7 @@ function ingestFrame(d) {
   // Seed initial trace lines on first load from real stats
   if (D.trace.length < 14 && D.steps > 0) {
     const seed = [
-      ['boot', C.cyan,   `QEngine 2.4.0 · A-INT6 TP2 NV4 NVLink · 32 SLOTS`],
+      ['boot', C.cyan,   `QEngine 2.5.0 · A-INT6 TP2 NV4 NVLink · 32 SLOTS`],
       ['vram', C.green,  `10,496 routed experts · hit ${(D.ec.dec_hit_pct ?? 100).toFixed(1)}%`],
       ['step', C.white,  `mean step ${(D.stepUs/1000).toFixed(2)} ms · DFlash2 ${D.dflash.toFixed(2)}×`],
       ['ple',  C.cyan,   `L01 Engram gate ${(D.layerGate[1]*100).toFixed(1)}% · ${Math.round(D.layerLat[1])} µs`],
