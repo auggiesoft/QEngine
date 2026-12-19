@@ -585,6 +585,7 @@ void Worker::ec_init() {
     // (default on in both builds: Qwen4 [q4-ondemand], Flash-Next [qfn-refill-def])
     ec_refill_ = ec_on_ && !dt_ && !p_.pp() && env_int("FLASH_EC_REFILL", 1) != 0;  // (=0: off, 2.4.0 behaviour)
     CUDA_CHECK(cudaMemcpy(ec_tab_d_, ec_tab_h_, (size_t)n * sizeof(uintptr_t), cudaMemcpyHostToDevice));
+    telem_publish_ec();
 }
 
 // [q4-i59] issue #59: a D3 C worker whose load ran out of memory used to keep its partial allocations (2 x 16 GB cards:
@@ -597,6 +598,8 @@ size_t Worker::release_failed_load(bool tp_rank) {
     const size_t had = wbytes_;
     drop_all_graphs(nullptr);
     if (rt_ring_) { (void)cudaFreeHost(rt_ring_); rt_ring_ = rt_ring_d_ = nullptr; }  // [disk-tier-r01fix] (review L4)
+    if (telem_ring_) { (void)cudaFreeHost(telem_ring_); telem_ring_ = telem_ring_d_ = nullptr; }
+    if (telem_ctrl_) { (void)cudaFreeHost(telem_ctrl_); telem_ctrl_ = telem_ctrl_d_ = nullptr; }
     dt_release();  // [disk-tier-r3] the RAM tier, its threads and the group file
     // [dyn-slots-r3fix] (review L3) the lazy slot blocks: chunks released, address ranges freed (small_load_retry loads again)
     for (auto& r : ss_vr_) r.free_all();
@@ -1125,6 +1128,7 @@ void Worker::ec_tick(int ctx_end, int kind, bool adm) {
                 if (sl.ss >= 0 && sl.ss < 64 && sl.live && sl.ci >= 0) res[sl.ss]++;
             for (int s = 0; s < 64 && s < (int)ss_regs_.size(); s++) ss_res_pub_[s].store(res[s], std::memory_order_relaxed);
         }
+        telem_publish_ec();
     }
     // copies that landed: switch the table entries to the device slots
     for (auto& sl : ec_slots_)

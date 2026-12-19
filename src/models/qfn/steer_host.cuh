@@ -49,6 +49,7 @@ void Worker::set_steer(int nv, const int* flo, const int* fhi, const float* w) {
         }
     }
     CUDA_CHECK(cudaStreamSynchronize(st_));
+    if (telem_ctrl_) telem_ctrl_->steer_loaded = 1u;
 }
 
 void Worker::set_steer_slot(int s, int vec, int mode, int lo, int hi, float scale) {

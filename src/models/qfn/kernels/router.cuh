@@ -628,7 +628,10 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
                                                  int* __restrict__ stats, const int* __restrict__ gmap,
                                                  const char* __restrict__ groups, ColdTab ct, int ndev,
                                                  MoeJob* __restrict__ jobs, float* __restrict__ jw,
-                                                 int* __restrict__ njobs, unsigned* __restrict__ coldcnt) { QE_IDLE_PROBE_SITE;
+                                                 int* __restrict__ njobs, unsigned* __restrict__ coldcnt,
+                                                 TelemRec* __restrict__ telem_dst = nullptr,
+                                                 const unsigned* __restrict__ telem_stepc = nullptr,
+                                                 int telem_layer = 0, uint8_t telem_flags = 0) { QE_IDLE_PROBE_SITE;
     constexpr int K = H, groupsK = K >> 7;
     __shared__ float cs[16][32][4];
     __shared__ float sgs[16][32][2];
@@ -815,5 +818,9 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
         *njobs = total + ns;
         *cnt = 0u;
     }
+#ifdef FLASH_TELEM_KERNELS
+    if (telem_dst)
+        telem_stage_in_route_f(telem_dst, gsel, gw, gsh, gmap, ct, ndev, telem_stepc, m, telem_layer, telem_flags, e);
+#endif
 }
 

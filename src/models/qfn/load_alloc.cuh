@@ -601,6 +601,7 @@ void Worker::alloc_state() {
         if (has_mtp_) mtp_.stats = (int*)dalloc(NE * 4);
     }
     if (env_str("FLASH_RTRACE") && p_.rank == 0) rtrace_alloc();  // [disk-tier-r1] routing trace ring (host-mapped)
+    if (p_.rank == 0) telem_alloc();  // live CUDA-Graph-safe telemetry ring (mode 0 = off by default)
     if (has_mtp_) {
         alloc_full(mtp_);
         Rmin_ = (float*)dalloc((size_t)RW * 4);
